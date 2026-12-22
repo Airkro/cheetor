@@ -277,6 +277,23 @@ exports[`integration via node child process > help 1`] = `
 ]
 `;
 
+exports[`integration via node child process > leaf command without action prints help 1`] = `
+[
+  "cheetor/0.15.0",
+  "",
+  "Usage: cheetor ping [options]",
+  "",
+  "Ping the server",
+  "",
+  "Options:",
+  "  -h, --help  Display this message",
+  "",
+  "Website: https://www.npmjs.com/package/cheetor",
+  "",
+  "Repository: https://github.com/Airkro/cheetor",
+]
+`;
+
 exports[`integration via node child process > mid-level help lists its own options and subcommand 1`] = `
 [
   "cheetor/0.15.0",

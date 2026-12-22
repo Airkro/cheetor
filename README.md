@@ -69,6 +69,7 @@ Available subcommands: rollout
 ```
 
 That same parent's `-h` lists its subcommands under a `Commands:` section.
+A leaf command without an action prints its own help instead of exiting silently.
 
 ### Nodes
 

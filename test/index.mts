@@ -42,6 +42,7 @@ interface FakeCommand {
   options: FakeOption[];
   _aliasList: string[];
   actionCalls: unknown[];
+  outputHelpCalls: number;
   positionalEnabled: boolean;
   parsedArgv: string[] | undefined;
   args: string[];
@@ -61,6 +62,7 @@ interface FakeCommand {
     defaultValue?: unknown,
   ): FakeCommand;
   action(fn: unknown): FakeCommand;
+  outputHelp(): void;
   alias(a: string): FakeCommand;
   aliases(): string[];
   enablePositionalOptions(): FakeCommand;
@@ -97,6 +99,7 @@ const h = vi.hoisted(() => {
       options: [],
       _aliasList: [],
       actionCalls: [],
+      outputHelpCalls: 0,
       positionalEnabled: false,
       parsedArgv: undefined,
       args: [],
@@ -154,6 +157,9 @@ const h = vi.hoisted(() => {
       action(fn: unknown) {
         cmd.actionCalls.push(fn);
         return cmd;
+      },
+      outputHelp() {
+        cmd.outputHelpCalls += 1;
       },
       alias(a: string) {
         cmd._aliasList.push(a);
@@ -771,6 +777,26 @@ describe('Cheetor methods', () => {
     expect(cli.commands.map((entry) => entry._name)).toEqual(['alpha', 'beta']);
   });
 
+  it('leaf command without action prints its help', async () => {
+    const { c, cli } = makeCheetor({ name: 'test' });
+    c.command('ping', 'Ping the server');
+    await c.setup();
+    const ping = command(findChild(cli, 'ping'));
+    const action = ping.actionCalls[0] as (...args: unknown[]) => void;
+    action({}, ping);
+    expect(ping.outputHelpCalls).toBe(1);
+  });
+
+  it('leaf command without action stays silent when setup action handles it', async () => {
+    const { c, cli } = makeCheetor({ name: 'test' });
+    c.command('ping', 'Ping the server');
+    await c.setup(() => 'handled');
+    const ping = command(findChild(cli, 'ping'));
+    const action = ping.actionCalls[0] as (...args: unknown[]) => void;
+    action({}, ping);
+    expect(ping.outputHelpCalls).toBe(0);
+  });
+
   it('setup is idempotent across repeated calls', async () => {
     const { c, cli } = makeCheetor({
       name: 'test',
@@ -879,6 +905,11 @@ describe('integration via node child process', () => {
 
   it('help', async () => {
     const stdout = await Run('./test/fixture/base.mjs', '-h');
+    expect(stdout).toMatchSnapshot();
+  });
+
+  it('leaf command without action prints help', async () => {
+    const stdout = await Run('./test/fixture/leaf.mjs', 'ping');
     expect(stdout).toMatchSnapshot();
   });
 

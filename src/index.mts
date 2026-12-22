@@ -27,7 +27,7 @@ export type Cli = Command;
 Shared cell threaded through `build` so the action wrapper can record which
 Commander `Command` actually handled the parse; `setup` reads it for `parsed`.
 */
-type CommandSink = { command?: Command };
+type CommandSink = { command?: Command; hasSetupAction?: boolean };
 
 export type Parsed = {
   name: string;
@@ -266,7 +266,7 @@ class CommandBuilder implements SubcommandBuilder {
   so `Cheetor.setup` can read the executed command back without re-walking the
   tree (Commander's own dispatch is the single source of truth for what matched).
   */
-  build(parent: Command, sink?: CommandSink): Command {
+  build(parent: Command, sink: CommandSink): Command {
     const nameAndArgs = this.argSpec
       ? `${this.token} ${this.argSpec}`
       : this.token;
@@ -286,9 +286,7 @@ class CommandBuilder implements SubcommandBuilder {
     }
 
     cmd.action((...args: unknown[]): void | Promise<void> => {
-      if (sink) {
-        sink.command = args.at(-1) as Command;
-      }
+      sink.command = args.at(-1) as Command;
 
       if (this.actionFn) {
         return callAction(this.actionFn, args);
@@ -298,6 +296,12 @@ class CommandBuilder implements SubcommandBuilder {
         const names = this.children.keys().toArray().join(', ');
 
         process.stderr.write(`Available subcommands: ${names}\n`);
+
+        return;
+      }
+
+      if (!sink.hasSetupAction) {
+        cmd.outputHelp();
       }
     });
 
@@ -470,13 +474,14 @@ export class Cheetor {
     visit(cli);
   }
 
-  private async prepare(cli: Cli): Promise<Parsed> {
+  private async prepare(cli: Cli, hasSetupAction: boolean): Promise<Parsed> {
     const nodes = await Promise.all(this.pending.map((load) => load()));
 
     for (const node of nodes) {
       node?.build(cli, this.sink);
     }
 
+    this.sink.hasSetupAction = hasSetupAction;
     this.decorateHelp(cli);
 
     // `parseAsync` awaits action handlers that return a promise, so async
@@ -584,7 +589,9 @@ export class Cheetor {
   setup(): Promise<Parsed>;
   setup<T>(action: (parsed: Parsed) => T): Promise<Awaited<T>>;
   setup<T>(action?: (parsed: Parsed) => T): Promise<Awaited<T> | Parsed> {
-    this.parsed ??= this.cli.then((cli) => this.prepare(cli));
+    this.parsed ??= this.cli.then((cli) =>
+      this.prepare(cli, typeof action === 'function'),
+    );
 
     return this.parsed.then((parsed): Awaited<T> | Parsed =>
       typeof action === 'function' ? (action(parsed) as Awaited<T>) : parsed,
