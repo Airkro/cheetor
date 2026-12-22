@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { importFrom, importFromSafe } from '../src/lib.mts';
-import type { Module, OptionSpec, Parsed, Pkg } from '../src/index.mts';
+import type { Cli, Module, OptionSpec, Parsed, Pkg } from '../src/index.mts';
 import { Cheetor } from '../src/index.mts';
 
 import { Run } from './helper/util.mts';
@@ -190,6 +190,8 @@ vi.mock('commander', () => ({
 }));
 
 const FIXTURE = new URL('./fixture/', import.meta.url).href;
+
+const configureCli = (cli: Cli): Cli => cli;
 
 function makeCheetor(
   pkg: ConstructorParameters<typeof Cheetor>[0],
@@ -907,10 +909,19 @@ describe('public authoring types', () => {
       action: () => {},
     };
     const parsed: Parsed = { name: 'build', args: ['app'], options: {} };
+    const setupTypes = async () => {
+      const cli = new Cheetor(pkg);
+      const parsedResult: Parsed = await cli.setup();
+      const textResult: string = await cli.setup(() => 'ok');
+      const asyncResult: string = await cli.setup(async () => 'async');
+      return [parsedResult, textResult, asyncResult];
+    };
 
     const cheetor = new Cheetor(pkg).command(commandModule);
 
     expect(cheetor).toBeInstanceOf(Cheetor);
+    expect(configureCli).toBeTypeOf('function');
+    expect(setupTypes).toBeTypeOf('function');
     expect(parsed.name).toBe('build');
   });
 });

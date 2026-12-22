@@ -21,7 +21,7 @@ export type Module = {
   action?: (...args: unknown[]) => unknown;
 };
 
-type Cli = Command;
+export type Cli = Command;
 
 /**
 Shared cell threaded through `build` so the action wrapper can record which
@@ -498,11 +498,13 @@ export class Cheetor {
     return this;
   }
 
-  setup<T = Parsed>(action?: (parsed: Parsed) => T): Promise<T | Parsed> {
+  setup(): Promise<Parsed>;
+  setup<T>(action: (parsed: Parsed) => T): Promise<Awaited<T>>;
+  setup<T>(action?: (parsed: Parsed) => T): Promise<Awaited<T> | Parsed> {
     this.parsed ??= this.cli.then((cli) => this.prepare(cli));
 
-    return this.parsed.then((parsed) =>
-      typeof action === 'function' ? action(parsed) : parsed,
+    return this.parsed.then((parsed): Awaited<T> | Parsed =>
+      typeof action === 'function' ? (action(parsed) as Awaited<T>) : parsed,
     );
   }
 
