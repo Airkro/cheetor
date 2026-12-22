@@ -1137,5 +1137,6 @@ describe('package entry points', () => {
     });
     expect(pkgData.main).toBe('dist/index.mjs');
     expect(pkgData.types).toBe('dist/index.d.mts');
+    expect(pkgData.sideEffects).toBe(false);
   });
 });
