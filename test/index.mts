@@ -34,7 +34,6 @@ interface FakeHelpText {
 interface FakeCommand {
   _name: string;
   descriptionText: string;
-  usageText: string;
   versionValue: string | undefined;
   helpOptionSet: { flags: string; description: string } | undefined;
   helpTexts: FakeHelpText[];
@@ -43,17 +42,14 @@ interface FakeCommand {
   _aliasList: string[];
   actionCalls: unknown[];
   outputHelpCalls: number;
-  positionalEnabled: boolean;
   parsedArgv: string[] | undefined;
   args: string[];
   name(value?: string): string | FakeCommand;
   description(text: string): FakeCommand;
-  usage(text: string): FakeCommand;
   version(v: string, flags?: string, description?: string): FakeCommand;
   helpOption(flags: string, description?: string): FakeCommand;
   addHelpText(position: string, text: string): FakeCommand;
   command(nameAndArgs: string): FakeCommand;
-  addCommand(cmd: FakeCommand): FakeCommand;
   createOption(flags: string, description?: string): FakeOption;
   addOption(opt: FakeOption): FakeCommand;
   option(
@@ -64,11 +60,7 @@ interface FakeCommand {
   action(fn: unknown): FakeCommand;
   outputHelp(): void;
   alias(a: string): FakeCommand;
-  aliases(): string[];
-  enablePositionalOptions(): FakeCommand;
-  opts(): Record<string, unknown>;
   optsWithGlobals(): Record<string, unknown>;
-  parse(argv: string[]): FakeCommand;
   parseAsync(argv: string[]): Promise<FakeCommand>;
 }
 
@@ -91,7 +83,6 @@ const h = vi.hoisted(() => {
     const cmd: FakeCommand = {
       _name: name ?? '',
       descriptionText: '',
-      usageText: '[options] [command]',
       versionValue: undefined,
       helpOptionSet: undefined,
       helpTexts: [],
@@ -100,7 +91,6 @@ const h = vi.hoisted(() => {
       _aliasList: [],
       actionCalls: [],
       outputHelpCalls: 0,
-      positionalEnabled: false,
       parsedArgv: undefined,
       args: [],
       name(value?: string) {
@@ -112,10 +102,6 @@ const h = vi.hoisted(() => {
       },
       description(text: string) {
         cmd.descriptionText = text;
-        return cmd;
-      },
-      usage(text: string) {
-        cmd.usageText = text;
         return cmd;
       },
       version(v: string) {
@@ -134,10 +120,6 @@ const h = vi.hoisted(() => {
         const child = make(nameAndArgs.split(/\s+/, 1)[0] ?? '');
         cmd.commands.push(child);
         return child;
-      },
-      addCommand(child: FakeCommand) {
-        cmd.commands.push(child);
-        return cmd;
       },
       createOption(flags: string, description?: string) {
         return makeOption(flags, description);
@@ -165,22 +147,8 @@ const h = vi.hoisted(() => {
         cmd._aliasList.push(a);
         return cmd;
       },
-      aliases() {
-        return cmd._aliasList;
-      },
-      enablePositionalOptions() {
-        cmd.positionalEnabled = true;
-        return cmd;
-      },
-      opts() {
-        return {};
-      },
       optsWithGlobals() {
         return {};
-      },
-      parse(argv: string[]) {
-        cmd.parsedArgv = argv;
-        return cmd;
       },
       parseAsync(argv: string[]) {
         cmd.parsedArgv = argv;
@@ -242,25 +210,25 @@ describe('lib', () => {
       './command.mjs',
       FIXTURE,
     );
-    expect(mod.command).toMatchSnapshot();
+    expect(mod.command).toBe('test');
   });
 
   it('importFrom with bare path', async () => {
     const mod = await importFrom<typeof import('node:path')>('node:path');
-    expect(typeof mod.join).toMatchSnapshot();
+    expect(typeof mod.join).toBe('function');
   });
 
   it('importFromSafe success', async () => {
-    const mod = await importFromSafe<{ command: string; describe: string }>(
-      './command.mjs',
-      FIXTURE,
-    );
-    expect(mod).toMatchSnapshot();
+    const mod = await importFromSafe<Module>('./command.mjs', FIXTURE);
+    expect(mod).toMatchObject({
+      command: 'test',
+      describe: 'command test',
+    });
   });
 
   it('importFromSafe returns false on missing module', async () => {
     const result = await importFromSafe('./__missing__.mjs', FIXTURE);
-    expect(result).toMatchSnapshot();
+    expect(result).toBe(false);
   });
 
   it('importFromSafe rethrows non-module errors', async () => {
@@ -273,8 +241,8 @@ describe('lib', () => {
 describe('Cheetor constructor', () => {
   it('extracts metadata from pkg object', () => {
     const { c } = makeCheetor(pkgData);
-    expect(c.homepage).toMatchSnapshot();
-    expect(c.repository).toMatchSnapshot();
+    expect(c.homepage).toBe('https://www.npmjs.com/package/cheetor');
+    expect(c.repository).toBe('git+https://github.com/Airkro/cheetor');
   });
 
   it('ignores non-github repository and defaults name', () => {
@@ -282,26 +250,26 @@ describe('Cheetor constructor', () => {
       homepage: 'https://example.com',
       repository: { url: 'https://example.com/x.git' },
     });
-    expect(c.repository).toMatchSnapshot();
-    expect(c.homepage).toMatchSnapshot();
-    expect(cli.name()).toMatchSnapshot();
+    expect(c.repository).toBe('');
+    expect(c.homepage).toBe('https://example.com');
+    expect(cli.name()).toBe('cheetor');
   });
 
   it('accepts a string-form github repository', () => {
     const { c } = makeCheetor({
       repository: 'git+https://github.com/a/b.git',
     });
-    expect(c.repository).toMatchSnapshot();
+    expect(c.repository).toBe('git+https://github.com/a/b');
   });
 
   it('uses pkg name when bin is a string', () => {
     const { cli } = makeCheetor({ name: 'mypkg', bin: 'bin.js' });
-    expect(cli.name()).toMatchSnapshot();
+    expect(cli.name()).toBe('mypkg');
   });
 
   it('uses single bin key when bin is a single-key object', () => {
     const { cli } = makeCheetor({ name: 'mypkg', bin: { one: 'x' } });
-    expect(cli.name()).toMatchSnapshot();
+    expect(cli.name()).toBe('one');
   });
 
   it('uses pkg name when bin object has many keys', () => {
@@ -309,17 +277,17 @@ describe('Cheetor constructor', () => {
       name: 'mypkg',
       bin: { one: 'x', two: 'y' },
     });
-    expect(cli.name()).toMatchSnapshot();
+    expect(cli.name()).toBe('mypkg');
   });
 
   it('sets version when provided', () => {
     const { cli } = makeCheetor({ name: 'mypkg', version: '1.2.3' });
-    expect(cli.versionValue).toMatchSnapshot();
+    expect(cli.versionValue).toBe('1.2.3');
   });
 
   it('does not set version when not provided', () => {
     const { cli } = makeCheetor({ name: 'mypkg' });
-    expect(cli.versionValue).toMatchSnapshot();
+    expect(cli.versionValue).toBeUndefined();
   });
 
   it('rejects a package.json path string', () => {
@@ -344,8 +312,8 @@ describe('Cheetor methods', () => {
     } finally {
       process.argv = originalArgv;
     }
-    expect(receivedName).toMatchSnapshot();
-    expect(cli.parsedArgv).toMatchSnapshot();
+    expect(receivedName).toBe('test');
+    expect(cli.parsedArgv).toEqual(['node', 'cheetor', 'serve', '--fast']);
   });
 
   it('command registers with string name and description', async () => {
@@ -353,8 +321,8 @@ describe('Cheetor methods', () => {
     c.command('static', 'description');
     await c.setup();
     const staticCommand = command(findChild(cli, 'static'));
-    expect(staticCommand._name).toMatchSnapshot();
-    expect(staticCommand.descriptionText).toMatchSnapshot();
+    expect(staticCommand._name).toBe('static');
+    expect(staticCommand.descriptionText).toBe('description');
   });
 
   it('command registers nested subcommands', async () => {
@@ -366,8 +334,8 @@ describe('Cheetor methods', () => {
     await c.setup();
     const deploy = command(findChild(cli, 'deploy'));
     const rollout = command(findChild(deploy, 'rollout'));
-    expect(deploy.descriptionText).toMatchSnapshot();
-    expect(rollout._name).toMatchSnapshot();
+    expect(deploy.descriptionText).toBe('Deploy things');
+    expect(rollout._name).toBe('rollout');
   });
 
   it('command registers with module object', async () => {
@@ -375,8 +343,8 @@ describe('Cheetor methods', () => {
     c.command({ command: 'test', describe: 'command test' });
     await c.setup();
     const testCommand = command(findChild(cli, 'test'));
-    expect(testCommand._name).toMatchSnapshot();
-    expect(testCommand.descriptionText).toMatchSnapshot();
+    expect(testCommand._name).toBe('test');
+    expect(testCommand.descriptionText).toBe('command test');
   });
 
   it('command registers module options and action', async () => {
@@ -393,34 +361,30 @@ describe('Cheetor methods', () => {
     });
     await c.setup();
     const build = command(findChild(cli, 'build'));
-    expect(optionFlags(build)).toMatchSnapshot();
-    expect(build.options[1]?.defaultValue).toMatchSnapshot();
-    expect(typeof build.actionCalls[0]).toMatchSnapshot();
+    expect(optionFlags(build)).toEqual(['-f, --force', '--level <level>']);
+    expect(build.options[1]?.defaultValue).toBe('basic');
+    expect(typeof build.actionCalls[0]).toBe('function');
   });
 
   it('command handles missing description', async () => {
     const { c, cli } = makeCheetor({ name: 'test' });
     c.command('onlyname');
     await c.setup();
-    expect(
-      command(findChild(cli, 'onlyname')).descriptionText,
-    ).toMatchSnapshot();
+    expect(command(findChild(cli, 'onlyname')).descriptionText).toBe('');
   });
 
   it('command handles module without description', async () => {
     const { c, cli } = makeCheetor({ name: 'test' });
     c.command({ command: 'nondesc' });
     await c.setup();
-    expect(
-      command(findChild(cli, 'nondesc')).descriptionText,
-    ).toMatchSnapshot();
+    expect(command(findChild(cli, 'nondesc')).descriptionText).toBe('');
   });
 
   it('command ignores module without command field', async () => {
     const { c, cli } = makeCheetor({ name: 'test' });
     c.command({ describe: 'no command here' });
     await c.setup();
-    expect(cli.commands.length).toMatchSnapshot();
+    expect(cli.commands.length).toBe(0);
   });
 
   it('command rejects invalid targets', () => {
@@ -634,8 +598,8 @@ describe('Cheetor methods', () => {
     const rollout = command(findChild(deploy, 'rollout'));
     // Each command lists only its own option; an ancestor's option reaches a
     // descendant through Commander's optsWithGlobals(), not copied onto it.
-    expect(optionFlags(deploy)).toMatchSnapshot();
-    expect(optionFlags(rollout)).toMatchSnapshot();
+    expect(optionFlags(deploy)).toEqual(['-e, --env <env>']);
+    expect(optionFlags(rollout)).toEqual(['-f, --fast']);
   });
 
   it('same-named option is declared independently at each level', async () => {
@@ -657,9 +621,9 @@ describe('Cheetor methods', () => {
     );
     // Each level keeps its own default (Commander merges at read time; a shared
     // flag with no explicit value resolves to the shallowest ancestor's default).
-    expect(sharedA?.defaultValue).toMatchSnapshot();
-    expect(sharedB?.description).toMatchSnapshot();
-    expect(sharedB?.defaultValue).toMatchSnapshot();
+    expect(sharedA?.defaultValue).toBe('from-a');
+    expect(sharedB?.description).toBe('From B');
+    expect(sharedB?.defaultValue).toBe('from-b');
   });
 
   it('commandFrom imports a module and registers a command', async () => {
@@ -667,49 +631,45 @@ describe('Cheetor methods', () => {
     c.commandFrom('./command.mjs');
     await c.setup();
     const test = command(findChild(cli, 'test'));
-    expect(test._name).toMatchSnapshot();
-    expect(test.descriptionText).toMatchSnapshot();
-    expect(optionFlags(test)).toMatchSnapshot();
-    expect(typeof test.actionCalls[0]).toMatchSnapshot();
+    expect(test._name).toBe('test');
+    expect(test.descriptionText).toBe('command test');
+    expect(optionFlags(test)).toEqual(['-f, --force', '--level <level>']);
+    expect(typeof test.actionCalls[0]).toBe('function');
   });
 
   it('commandSafe registers module command when present', async () => {
     const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
     c.commandSafe('./command.mjs');
     await c.setup();
-    expect(command(findChild(cli, 'test'))._name).toMatchSnapshot();
+    expect(command(findChild(cli, 'test'))._name).toBe('test');
   });
 
   it('commandFrom handles module without description', async () => {
     const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
     c.commandFrom('./deep/nondesc.mjs');
     await c.setup();
-    expect(
-      command(findChild(cli, 'nondesc')).descriptionText,
-    ).toMatchSnapshot();
+    expect(command(findChild(cli, 'nondesc')).descriptionText).toBe('');
   });
 
   it('commandSafe keeps cli when module has no command', async () => {
     const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
     c.commandSafe('./nocommand.mjs');
     await c.setup();
-    expect(cli.commands.length).toMatchSnapshot();
+    expect(cli.commands.length).toBe(0);
   });
 
   it('commandSafe handles module without description', async () => {
     const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
     c.commandSafe('./deep/nondesc.mjs');
     await c.setup();
-    expect(
-      command(findChild(cli, 'nondesc')).descriptionText,
-    ).toMatchSnapshot();
+    expect(command(findChild(cli, 'nondesc')).descriptionText).toBe('');
   });
 
   it('commandSafe keeps cli when module is missing', async () => {
     const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
     c.commandSafe('./__missing__.mjs');
     await c.setup();
-    expect(cli.commands.length).toMatchSnapshot();
+    expect(cli.commands.length).toBe(0);
   });
 
   it('commandSafe rethrows real errors', async () => {
@@ -722,16 +682,16 @@ describe('Cheetor methods', () => {
     const { c, cli } = makeCheetor({ name: 'test' });
     c.commandSmart(() => ({ command: 'smart', describe: 'command smart' }));
     await c.setup();
-    expect(command(findChild(cli, 'smart')).descriptionText).toMatchSnapshot();
+    expect(command(findChild(cli, 'smart')).descriptionText).toBe(
+      'command smart',
+    );
   });
 
   it('commandSmart handles module without description', async () => {
     const { c, cli } = makeCheetor({ name: 'test' });
     c.commandSmart(() => ({ command: 'nondesc' }));
     await c.setup();
-    expect(
-      command(findChild(cli, 'nondesc')).descriptionText,
-    ).toMatchSnapshot();
+    expect(command(findChild(cli, 'nondesc')).descriptionText).toBe('');
   });
 
   it('commandSmart registers module options and action', async () => {
@@ -745,22 +705,22 @@ describe('Cheetor methods', () => {
     }));
     await c.setup();
     const smart = command(findChild(cli, 'smart'));
-    expect(optionFlags(smart)).toMatchSnapshot();
-    expect(typeof smart.actionCalls[0]).toMatchSnapshot();
+    expect(optionFlags(smart)).toEqual(['-f, --force']);
+    expect(typeof smart.actionCalls[0]).toBe('function');
   });
 
   it('commandSmart ignores module without command field', async () => {
     const { c, cli } = makeCheetor({ name: 'test' });
     c.commandSmart(() => ({ describe: 'no command here' }));
     await c.setup();
-    expect(cli.commands.length).toMatchSnapshot();
+    expect(cli.commands.length).toBe(0);
   });
 
   it('commandSmart keeps cli when func returns nothing', async () => {
     const { c, cli } = makeCheetor({ name: 'test' });
     c.commandSmart(() => undefined);
     await c.setup();
-    expect(cli.commands.length).toMatchSnapshot();
+    expect(cli.commands.length).toBe(0);
   });
 
   it('loads module commands in parallel while preserving registration order', async () => {
@@ -822,7 +782,7 @@ describe('Cheetor methods', () => {
   it('website stores site', async () => {
     const { c } = makeCheetor({ name: 'test' });
     c.website('https://site.com');
-    expect(c.site).toMatchSnapshot();
+    expect(c.site).toBe('https://site.com');
   });
 
   it('setup resolves a parsed snapshot', async () => {
@@ -832,7 +792,7 @@ describe('Cheetor methods', () => {
       received = parsed;
       return 'done';
     });
-    expect(received).toMatchSnapshot();
+    expect(received).toEqual({ name: 'test', args: [], options: {} });
   });
 });
 
