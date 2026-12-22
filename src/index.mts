@@ -54,7 +54,7 @@ function parseBin(bin: Bin, name: string): string | false {
     return false;
   }
 
-  return bins[0] ?? false;
+  return bins[0] as string;
 }
 
 function assertString(value: unknown, label: string): asserts value is string {
@@ -197,7 +197,7 @@ class CommandBuilder implements SubcommandBuilder {
 
   constructor(rawName: string, description?: string) {
     this.rawName = rawName;
-    this.token = rawName.split(/\s+/, 1)[0] || rawName;
+    this.token = rawName.trim().split(/\s+/, 1)[0] as string;
 
     if (description) {
       this.ownDescription = description;

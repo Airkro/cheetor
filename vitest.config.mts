@@ -2,7 +2,7 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   test: {
-    include: ['test/index.mts'],
+    include: ['test/*.mts'],
     exclude: ['**/node_modules/**', '**/fixture/**'],
     coverage: {
       provider: 'v8',
