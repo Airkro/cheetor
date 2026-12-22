@@ -1,6 +1,6 @@
 {
   "name": "cheetor",
-  "version": "0.13.1",
+  "version": "0.15.0",
   "description": "Build interactive command line tools",
   "license": "MIT",
   "author": {
@@ -10,22 +10,28 @@
     "builder",
     "cheetor",
     "cli",
+    "commander",
     "helper",
-    "utils",
-    "yargs"
+    "utils"
   ],
   "homepage": "https://www.npmjs.com/package/cheetor",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/airkro/cheetor.git"
+    "url": "git+https://github.com/Airkro/cheetor.git"
   },
   "bugs": {
-    "url": "https://github.com/airkro/cheetor/issues"
+    "url": "https://github.com/Airkro/cheetor/issues"
   },
-  "main": "src/index.mts",
-  "exports": "./src/index.mts",
+  "types": "dist/index.d.mts",
+  "main": "dist/index.mjs",
+  "exports": {
+    ".": {
+      "default": "./dist/index.mjs",
+      "types": "./dist/index.d.mts"
+    }
+  },
   "files": [
-    "src"
+    "dist"
   ],
   "type": "module",
   "scripts": {
@@ -35,29 +41,29 @@
     "lint:staged": "nice-move lint staged",
     "lint:type": "tsc -p tsconfig.json",
     "prepare": "nice-move git hooks",
-    "prepublishOnly": "pnpm run lint:staged && pnpm run lint:type && pnpm test",
+    "prepublishOnly": "pnpm run lint:eslint && pnpm run lint:type && pnpm test && pnpm build",
     "snapshot": "vitest run -u",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"
   },
   "dependencies": {
-    "yargs": "^18.1.0"
+    "commander": "^15.0.0"
   },
   "devDependencies": {
     "@bring-it/npm": "^0.9.6",
     "@nice-move/all-in-base": "^0.9.1",
     "@types/node": "^26.4.1",
-    "@vitest/coverage-v8": "^4.1.11",
-    "eslint": "^10.9.1",
-    "garou": "^0.9.21",
+    "@vitest/coverage-v8": "^5.0.0",
+    "eslint": "^10.10.0",
+    "garou": "^0.9.22",
     "prettier": "~3.9.6",
     "typescript": "~6.0.3",
-    "vitest": "^4.1.11"
+    "vitest": "^5.0.0"
   },
   "packageManager": "pnpm@10.34.5",
   "engines": {
-    "node": ">=20.0.0 || >=24.0.0 || ^22.0.0",
-    "pnpm": "^10.33.2"
+    "node": ">=24.0.0",
+    "pnpm": "^10.34.5"
   },
   "publishConfig": {
     "access": "public",
