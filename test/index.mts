@@ -306,6 +306,12 @@ describe('Cheetor constructor', () => {
     const { cli } = makeCheetor({ name: 'mypkg' });
     expect(cli.versionValue).toMatchSnapshot();
   });
+
+  it('rejects a package.json path string', () => {
+    expect(() => new Cheetor('../package.json' as never)).toThrow(
+      'parsed package.json object',
+    );
+  });
 });
 
 describe('Cheetor methods', () => {
@@ -407,6 +413,56 @@ describe('Cheetor methods', () => {
     c.command(123 as never);
     await c.setup();
     expect(cli.commands.length).toMatchSnapshot();
+  });
+
+  it('command rejects yargs-style module fields', async () => {
+    const { c } = makeCheetor({ name: 'test' });
+    c.command({
+      command: 'legacy',
+      builder: () => {},
+      handler: () => {},
+    } as never);
+    await expect(c.setup()).rejects.toThrow(
+      'yargs-style module fields "builder"/"handler" are not supported',
+    );
+  });
+
+  it('command rejects a non-string module command', async () => {
+    const { c } = makeCheetor({ name: 'test' });
+    c.command({ command: ['a', 'b'] } as never);
+    await expect(c.setup()).rejects.toThrow(
+      'module "command" must be a string',
+    );
+  });
+
+  it('command rejects unsupported option config keys', async () => {
+    const { c } = makeCheetor({ name: 'test' });
+    c.command({
+      command: 'build',
+      options: [['-f, --force', 'Force', { alias: 'f' }]],
+    } as never);
+    await expect(c.setup()).rejects.toThrow(
+      'unsupported option config key(s): alias',
+    );
+  });
+
+  it('command rejects yargs-style extra arguments', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    expect(() =>
+      (c.command as (...args: unknown[]) => unknown)(
+        'serve',
+        'Serve',
+        () => {},
+        () => {},
+      ),
+    ).toThrow('yargs-style command(name, description, builder, handler)');
+  });
+
+  it('middleware throws migration guidance', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    expect(() => c.middleware('a')).toThrow(
+      'Cheetor.middleware() was removed; use config((cli) => cli.hook("preAction", ...)) instead',
+    );
   });
 
   it('each command declares only its own options (Commander-native)', async () => {

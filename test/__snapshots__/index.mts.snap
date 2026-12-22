@@ -186,8 +186,6 @@ exports[`help rendering > omits website when site equals repository 1`] = `
   {
     "position": "after",
     "text": "
-Website: https://github.com/a/b
-
 Repository: https://github.com/a/b",
   },
 ]

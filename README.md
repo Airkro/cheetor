@@ -136,3 +136,20 @@ await new Cheetor(pkg, new URL('./', import.meta.url)).setup((parsed) => {
   console.log(parsed);
 });
 ```
+
+`parsed` has the shape `{ name: string; args: string[]; options: Record<string, unknown> }`, where
+`name` is the matched command's canonical name, `args` are its positional arguments, and `options`
+are the command's own options merged with its ancestors'.
+
+## Migrating from yargs
+
+- `middleware()` is removed; use Commander hooks through `config()`, e.g.
+  `config((cli) => cli.hook('preAction', ...))`. Calling `middleware()` throws with this guidance.
+- `config()` receives a Commander `Command`; yargs-only chaining APIs are not available.
+- Command modules use `options` / `action`; yargs `builder` / `handler` fields and non-string
+  `command` values are rejected. Option config only supports `{ default }`; other keys throw.
+- `Parsed` is `{ name, args, options }` instead of the yargs argv object.
+- Help follows Commander: `-h` includes the version header and footer on every command, the built-in
+  `help [command]` appears in the commands list, and invoking a program that has subcommands without
+  arguments prints the full help and exits with status 1.
+- Node.js `>= 22.12.0` is required, matching Commander.

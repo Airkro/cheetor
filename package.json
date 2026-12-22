@@ -40,7 +40,7 @@
     "lint:eslint": "eslint . --quiet --fix --concurrency=auto",
     "lint:staged": "nice-move lint staged",
     "lint:type": "tsc -p tsconfig.json",
-    "prepare": "nice-move git hooks",
+    "prepare": "nice-move git hooks && tsc -p tsconfig.build.json",
     "prepublishOnly": "pnpm run lint:eslint && pnpm run lint:type && pnpm test && pnpm build",
     "snapshot": "vitest run -u",
     "test": "vitest run",
@@ -62,7 +62,7 @@
   },
   "packageManager": "pnpm@10.34.5",
   "engines": {
-    "node": ">=24.0.0",
+    "node": ">=22.12.0",
     "pnpm": "^10.34.5"
   },
   "publishConfig": {

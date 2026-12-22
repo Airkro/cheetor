@@ -64,10 +64,22 @@ value as the third positional argument, so translate the spec before registering
 function applyOption(cmd: Command, spec: OptionSpec): void {
   const [name, description, config] = spec;
 
-  if (config && 'default' in config && config.default !== undefined) {
-    cmd.addOption(cmd.createOption(name, description).default(config.default));
+  if (config) {
+    const unsupported = Object.keys(config).filter((key) => key !== 'default');
 
-    return;
+    if (unsupported.length > 0) {
+      throw new TypeError(
+        `cheetor: unsupported option config key(s): ${unsupported.join(', ')}; only "default" is supported`,
+      );
+    }
+
+    if (config.default !== undefined) {
+      cmd.addOption(
+        cmd.createOption(name, description).default(config.default),
+      );
+
+      return;
+    }
   }
 
   cmd.option(name, description);
@@ -181,7 +193,26 @@ class CommandBuilder implements SubcommandBuilder {
   undefined when the module has no usable `command` string.
   */
   registerModule(module: Module): CommandBuilder | undefined {
+    if (
+      module === null ||
+      (typeof module !== 'object' && typeof module !== 'function')
+    ) {
+      return undefined;
+    }
+
+    if ('builder' in module || 'handler' in module) {
+      throw new TypeError(
+        'cheetor: yargs-style module fields "builder"/"handler" are not supported; use "options"/"action"',
+      );
+    }
+
     if (typeof module.command !== 'string') {
+      if (module.command !== undefined) {
+        throw new TypeError(
+          'cheetor: module "command" must be a string; yargs-style command arrays/objects are not supported',
+        );
+      }
+
       return undefined;
     }
 
@@ -303,6 +334,12 @@ export class Cheetor {
   version: string | undefined;
 
   constructor(pkg: Pkg, root: string | URL = import.meta.url) {
+    if (typeof pkg !== 'object' || pkg === null) {
+      throw new TypeError(
+        'Cheetor constructor expects a parsed package.json object, not a path',
+      );
+    }
+
     this.root = root;
 
     const { bin, homepage, name = 'cheetor', version } = pkg;
@@ -329,7 +366,8 @@ export class Cheetor {
 
   private decorateHelp(cli: Command): void {
     const { homepage, repository, site = homepage, version } = this;
-    const hasWebsite = Boolean(site && site !== repository);
+    const repositoryLabel = repositoryText(repository);
+    const hasWebsite = Boolean(site && site !== repositoryLabel);
 
     const footer: string[] = [];
 
@@ -337,8 +375,8 @@ export class Cheetor {
       footer.push(`Website: ${site}`);
     }
 
-    if (repository) {
-      footer.push(`Repository: ${repositoryText(repository)}`);
+    if (repositoryLabel) {
+      footer.push(`Repository: ${repositoryLabel}`);
     }
 
     const footerText = footer.length > 0 ? `\n${footer.join('\n\n')}` : '';
@@ -381,7 +419,14 @@ export class Cheetor {
     target: string | Module,
     description?: string,
     builder?: (node: SubcommandBuilder) => void,
+    ...legacy: unknown[]
   ): this {
+    if (legacy.length > 0) {
+      throw new TypeError(
+        'cheetor: yargs-style command(name, description, builder, handler) arguments are not supported; use command(name, description, (node) => { node.option(...).action(...) })',
+      );
+    }
+
     if (typeof target === 'string') {
       const child = this.program.createChild(target, description);
 
@@ -463,5 +508,15 @@ export class Cheetor {
 
       return typeof action === 'function' ? action(parsed) : parsed;
     });
+  }
+
+  /**
+  @deprecated Removed with the Commander migration; call `config()` with
+  Commander hooks (`cli.hook('preAction', ...)`) instead.
+  */
+  middleware(..._args: unknown[]): never {
+    throw new Error(
+      'Cheetor.middleware() was removed; use config((cli) => cli.hook("preAction", ...)) instead',
+    );
   }
 }
