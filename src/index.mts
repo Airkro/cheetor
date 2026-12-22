@@ -164,6 +164,10 @@ class CommandBuilder implements SubcommandBuilder {
     return this.rawName.split(/\s+/).slice(1).join(' ');
   }
 
+  private adopt(child: CommandBuilder): void {
+    this.children.set(child.token, child);
+  }
+
   childList(): CommandBuilder[] {
     return this.children.values().toArray();
   }
@@ -182,57 +186,9 @@ class CommandBuilder implements SubcommandBuilder {
   createChild(name: string, description?: string): CommandBuilder {
     const child = new CommandBuilder(name, description);
 
-    this.children.set(child.token, child);
+    this.adopt(child);
 
     return child;
-  }
-
-  /**
-  Turn a `Module` into a child node of this builder, so module-style commands
-  share the single data-tree path (`build`) instead of a parallel one. Returns
-  undefined when the module has no usable `command` string.
-  */
-  registerModule(module: Module): CommandBuilder | undefined {
-    if (
-      module === null ||
-      (typeof module !== 'object' && typeof module !== 'function')
-    ) {
-      return undefined;
-    }
-
-    if ('builder' in module || 'handler' in module) {
-      throw new TypeError(
-        'cheetor: yargs-style module fields "builder"/"handler" are not supported; use "options"/"action"',
-      );
-    }
-
-    if (typeof module.command !== 'string') {
-      if (module.command !== undefined) {
-        throw new TypeError(
-          'cheetor: module "command" must be a string; yargs-style command arrays/objects are not supported',
-        );
-      }
-
-      return undefined;
-    }
-
-    const node = this.createChild(module.command);
-
-    if (typeof module.describe === 'string') {
-      node.description(module.describe);
-    }
-
-    const specs = module.options ?? [];
-
-    for (const spec of specs) {
-      node.option(spec[0], spec[1], spec[2]);
-    }
-
-    if (typeof module.action === 'function') {
-      node.action(module.action);
-    }
-
-    return node;
   }
 
   alias(name: string): this {
@@ -306,6 +262,56 @@ class CommandBuilder implements SubcommandBuilder {
   }
 }
 
+/**
+Turn a `Module` into a detached command node, so module-style commands share
+the single data-tree path (`build`) instead of a parallel one. Returns
+undefined when the module has no usable `command` string.
+*/
+function toCommandBuilder(
+  module: Module | undefined,
+): CommandBuilder | undefined {
+  if (
+    module === null ||
+    (typeof module !== 'object' && typeof module !== 'function')
+  ) {
+    return undefined;
+  }
+
+  if ('builder' in module || 'handler' in module) {
+    throw new TypeError(
+      'cheetor: yargs-style module fields "builder"/"handler" are not supported; use "options"/"action"',
+    );
+  }
+
+  if (typeof module.command !== 'string') {
+    if (module.command !== undefined) {
+      throw new TypeError(
+        'cheetor: module "command" must be a string; yargs-style command arrays/objects are not supported',
+      );
+    }
+
+    return undefined;
+  }
+
+  const node = new CommandBuilder(module.command);
+
+  if (typeof module.describe === 'string') {
+    node.description(module.describe);
+  }
+
+  const specs = module.options ?? [];
+
+  for (const spec of specs) {
+    node.option(spec[0], spec[1], spec[2]);
+  }
+
+  if (typeof module.action === 'function') {
+    node.action(module.action);
+  }
+
+  return node;
+}
+
 function toParsed(cmd: Command, executed?: Command): Parsed {
   const leaf = executed ?? cmd;
 
@@ -319,9 +325,13 @@ function toParsed(cmd: Command, executed?: Command): Parsed {
 export class Cheetor {
   private cli: Promise<Cli>;
 
-  private program: CommandBuilder;
+  private pending: Array<
+    () => CommandBuilder | Promise<CommandBuilder | undefined> | undefined
+  > = [];
 
   private sink: CommandSink = {};
+
+  private parsed?: Promise<Parsed>;
 
   homepage: string | undefined;
 
@@ -360,8 +370,6 @@ export class Cheetor {
     }
 
     this.cli = Promise.resolve(cli);
-
-    this.program = new CommandBuilder('');
   }
 
   private decorateHelp(cli: Command): void {
@@ -403,6 +411,22 @@ export class Cheetor {
     visit(cli);
   }
 
+  private async prepare(cli: Cli): Promise<Parsed> {
+    const nodes = await Promise.all(this.pending.map((load) => load()));
+
+    for (const node of nodes) {
+      node?.build(cli, this.sink);
+    }
+
+    this.decorateHelp(cli);
+
+    // `parseAsync` awaits action handlers that return a promise, so async
+    // commands complete before the returned promise (and the process) ends.
+    await cli.parseAsync(process.argv);
+
+    return toParsed(cli, this.sink.command);
+  }
+
   config(func: (cli: Cli) => Cli): this {
     this.cli = this.cli.then(func);
 
@@ -428,64 +452,42 @@ export class Cheetor {
     }
 
     if (typeof target === 'string') {
-      const child = this.program.createChild(target, description);
+      const child = new CommandBuilder(target, description);
 
       builder?.(child);
 
-      this.cli = this.cli.then((cli) => {
-        child.build(cli, this.sink);
-
-        return cli;
-      });
+      this.pending.push(() => child);
 
       return this;
     }
 
-    this.cli = this.cli.then((cli) => {
-      this.program.registerModule(target)?.build(cli, this.sink);
-
-      return cli;
-    });
+    this.pending.push(() => toCommandBuilder(target));
 
     return this;
   }
 
   commandFrom(path: string): this {
-    this.cli = this.cli.then(async (cli) => {
-      const module = await importFrom<Module>(path, String(this.root));
-
-      this.program.registerModule(module)?.build(cli, this.sink);
-
-      return cli;
-    });
+    this.pending.push(() =>
+      importFrom<Module>(path, String(this.root)).then((module) =>
+        toCommandBuilder(module),
+      ),
+    );
 
     return this;
   }
 
   commandSafe(path: string): this {
-    this.cli = this.cli.then(async (cli) => {
+    this.pending.push(async () => {
       const module = await importFromSafe<Module>(path, String(this.root));
 
-      if (module) {
-        this.program.registerModule(module)?.build(cli, this.sink);
-      }
-
-      return cli;
+      return module ? toCommandBuilder(module) : undefined;
     });
 
     return this;
   }
 
   commandSmart(func: () => Module | undefined): this {
-    this.cli = this.cli.then(async (cli) => {
-      const module = func();
-
-      if (module) {
-        this.program.registerModule(module)?.build(cli, this.sink);
-      }
-
-      return cli;
-    });
+    this.pending.push(() => toCommandBuilder(func()));
 
     return this;
   }
@@ -497,17 +499,11 @@ export class Cheetor {
   }
 
   setup<T = Parsed>(action?: (parsed: Parsed) => T): Promise<T | Parsed> {
-    return this.cli.then(async (cli) => {
-      this.decorateHelp(cli);
+    this.parsed ??= this.cli.then((cli) => this.prepare(cli));
 
-      // `parseAsync` awaits action handlers that return a promise, so async
-      // commands complete before the returned promise (and the process) ends.
-      await cli.parseAsync(process.argv);
-
-      const parsed = toParsed(cli, this.sink.command);
-
-      return typeof action === 'function' ? action(parsed) : parsed;
-    });
+    return this.parsed.then((parsed) =>
+      typeof action === 'function' ? action(parsed) : parsed,
+    );
   }
 
   /**

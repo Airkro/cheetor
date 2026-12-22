@@ -607,6 +607,42 @@ describe('Cheetor methods', () => {
     expect(cli.commands.length).toMatchSnapshot();
   });
 
+  it('loads module commands in parallel while preserving registration order', async () => {
+    const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
+    c.commandFrom('./parallel-a.mjs').commandFrom('./parallel-b.mjs');
+    await c.setup();
+    const a = (await import(
+      new URL('./fixture/parallel-a.mjs', import.meta.url).href
+    )) as { timing: { startedAt: number; finishedAt: number } };
+    const b = (await import(
+      new URL('./fixture/parallel-b.mjs', import.meta.url).href
+    )) as { timing: { startedAt: number; finishedAt: number } };
+    expect(b.timing.startedAt).toBeLessThan(a.timing.finishedAt);
+    expect(cli.commands.map((entry) => entry._name)).toEqual(['alpha', 'beta']);
+  });
+
+  it('setup is idempotent across repeated calls', async () => {
+    const { c, cli } = makeCheetor({
+      name: 'test',
+      version: '1.2.3',
+      homepage: 'https://site.com',
+    });
+    c.command('sub', 'a sub');
+    const first = await c.setup();
+    const second = await c.setup();
+    await c.setup(() => 'done');
+    expect(second).toEqual(first);
+    expect(cli.commands.map((entry) => entry._name)).toEqual(['sub']);
+    expect(
+      cli.helpTexts.filter((entry) => entry.position === 'beforeAll'),
+    ).toHaveLength(1);
+    expect(
+      command(findChild(cli, 'sub')).helpTexts.filter(
+        (entry) => entry.position === 'after',
+      ),
+    ).toHaveLength(1);
+  });
+
   it('website stores site', async () => {
     const { c } = makeCheetor({ name: 'test' });
     c.website('https://site.com');
