@@ -3,7 +3,14 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 
 import { importFrom, importFromSafe } from '../src/lib.mts';
-import type { Cli, Module, OptionSpec, Parsed, Pkg } from '../src/index.mts';
+import type {
+  Cli,
+  Module,
+  OptionSpec,
+  Parsed,
+  Pkg,
+  SubcommandBuilder,
+} from '../src/index.mts';
 import { Cheetor } from '../src/index.mts';
 
 import { Run } from './helper/util.mts';
@@ -410,42 +417,183 @@ describe('Cheetor methods', () => {
     expect(cli.commands.length).toMatchSnapshot();
   });
 
-  it('command does nothing for invalid args', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    c.command(123 as never);
-    await c.setup();
-    expect(cli.commands.length).toMatchSnapshot();
+  it('command rejects invalid targets', () => {
+    for (const invalid of [null, 123, false, undefined]) {
+      const { c } = makeCheetor({ name: 'test' });
+      expect(() => c.command(invalid as never)).toThrow(
+        'command() expects a command name string or a module object',
+      );
+    }
   });
 
-  it('command rejects yargs-style module fields', async () => {
+  it('command validates string form arguments', () => {
     const { c } = makeCheetor({ name: 'test' });
-    c.command({
-      command: 'legacy',
-      builder: () => {},
-      handler: () => {},
-    } as never);
-    await expect(c.setup()).rejects.toThrow(
+    expect(() => c.command('serve', 123 as never)).toThrow(
+      'command description must be a string',
+    );
+    expect(() => c.command('serve', 'Serve', 123 as never)).toThrow(
+      'command builder must be a function',
+    );
+  });
+
+  it('command rejects yargs-style module fields', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    expect(() =>
+      c.command({
+        command: 'legacy',
+        builder: () => {},
+        handler: () => {},
+      } as never),
+    ).toThrow(
       'yargs-style module fields "builder"/"handler" are not supported',
     );
   });
 
-  it('command rejects a non-string module command', async () => {
+  it('command rejects a non-string module command', () => {
     const { c } = makeCheetor({ name: 'test' });
-    c.command({ command: ['a', 'b'] } as never);
-    await expect(c.setup()).rejects.toThrow(
+    expect(() => c.command({ command: ['a', 'b'] } as never)).toThrow(
       'module "command" must be a string',
     );
   });
 
-  it('command rejects unsupported option config keys', async () => {
+  it('command rejects unsupported option config keys', () => {
     const { c } = makeCheetor({ name: 'test' });
-    c.command({
-      command: 'build',
-      options: [['-f, --force', 'Force', { alias: 'f' }]],
-    } as never);
-    await expect(c.setup()).rejects.toThrow(
-      'unsupported option config key(s): alias',
+    expect(() =>
+      c.command({
+        command: 'build',
+        options: [['-f, --force', 'Force', { alias: 'f' }]],
+      } as never),
+    ).toThrow('unsupported option config key(s): alias');
+  });
+
+  it('command rejects invalid module fields', () => {
+    const cases: Array<[unknown, string]> = [
+      [{ command: 'x', describe: 123 }, 'command description must be a string'],
+      [{ command: 'x', options: 'bad' }, 'module "options" must be an array'],
+      [
+        { command: 'x', options: ['bad'] },
+        'module option must be a [name, description, config?] tuple',
+      ],
+      [
+        { command: 'x', options: [['only']] },
+        'module option must be a [name, description, config?] tuple',
+      ],
+      [
+        { command: 'x', options: [['a', 'b', {}, 'extra']] },
+        'module option must be a [name, description, config?] tuple',
+      ],
+      [{ command: 'x', action: 'nope' }, 'command action must be a function'],
+      [
+        { command: 'x', options: [[123, 'desc']] },
+        'option name must be a string',
+      ],
+      [
+        { command: 'x', handler: () => {} },
+        'yargs-style module fields "builder"/"handler" are not supported',
+      ],
+    ];
+    for (const [moduleValue, message] of cases) {
+      const { c } = makeCheetor({ name: 'test' });
+      expect(() => c.command(moduleValue as never)).toThrow(message);
+    }
+  });
+
+  it('command accepts a function module', async () => {
+    const { c, cli } = makeCheetor({ name: 'test' });
+    const moduleValue = Object.assign(() => {}, {
+      command: 'fn',
+      describe: 'Function module',
+    });
+    c.command(moduleValue as never);
+    await c.setup();
+    expect(command(findChild(cli, 'fn')).descriptionText).toBe(
+      'Function module',
     );
+  });
+
+  it('command rejects invalid builder calls', () => {
+    const cases: Array<[(node: SubcommandBuilder) => unknown, string]> = [
+      [(node) => node.command(123 as never), 'command name must be a string'],
+      [
+        (node) => node.command('x', 123 as never),
+        'command description must be a string',
+      ],
+      [
+        (node) => node.command('x', 'd', 123 as never),
+        'command builder must be a function',
+      ],
+      [
+        (node) => node.option(123 as never, 'd'),
+        'option name must be a string',
+      ],
+      [
+        (node) => node.option('--x', 123 as never),
+        'option description must be a string',
+      ],
+      [
+        (node) => node.option('--x', 'd', null as never),
+        'option config must be an object',
+      ],
+      [
+        (node) => node.option('--x', 'd', 'bad' as never),
+        'option config must be an object',
+      ],
+      [
+        (node) => node.action('nope' as never),
+        'command action must be a function',
+      ],
+      [(node) => node.alias(123 as never), 'command alias must be a string'],
+      [
+        (node) => node.description(123 as never),
+        'command description must be a string',
+      ],
+    ];
+    for (const [invoke, message] of cases) {
+      const { c } = makeCheetor({ name: 'test' });
+      expect(() =>
+        c.command('wrap', 'w', (node) => {
+          invoke(node);
+        }),
+      ).toThrow(message);
+    }
+  });
+
+  it('command option accepts a config without a default', async () => {
+    const { c, cli } = makeCheetor({ name: 'test' });
+    c.command('run', 'Run', (node) => {
+      node.option('--mode <mode>', 'Mode', {});
+    });
+    await c.setup();
+    const run = command(findChild(cli, 'run'));
+    expect(optionFlags(run)).toEqual(['--mode <mode>']);
+    expect(run.options[0]?.defaultValue).toBeUndefined();
+  });
+
+  it('rejects invalid method inputs', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    expect(() => c.commandSmart(123 as never)).toThrow(
+      'command factory must be a function',
+    );
+    expect(() => c.commandFrom(123 as never)).toThrow(
+      'command path must be a string',
+    );
+    expect(() => c.commandSafe(123 as never)).toThrow(
+      'command path must be a string',
+    );
+    expect(() => c.website(123 as never)).toThrow('website must be a string');
+    expect(() => c.config(123 as never)).toThrow(
+      'config callback must be a function',
+    );
+  });
+
+  it('commandSmart rejects an invalid module returned by the factory', async () => {
+    for (const invalid of [null, 123]) {
+      const { c } = makeCheetor({ name: 'test' });
+      c.commandSmart(() => invalid as never);
+      await expect(c.setup()).rejects.toThrow(
+        'command() expects a command name string or a module object',
+      );
+    }
   });
 
   it('command rejects yargs-style extra arguments', () => {
@@ -604,7 +752,7 @@ describe('Cheetor methods', () => {
 
   it('commandSmart keeps cli when func returns nothing', async () => {
     const { c, cli } = makeCheetor({ name: 'test' });
-    c.commandSmart(() => ({}));
+    c.commandSmart(() => undefined);
     await c.setup();
     expect(cli.commands.length).toMatchSnapshot();
   });

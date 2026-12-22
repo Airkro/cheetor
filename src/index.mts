@@ -57,6 +57,50 @@ function parseBin(bin: Bin, name: string): string | false {
   return bins[0] ?? false;
 }
 
+function assertString(value: unknown, label: string): asserts value is string {
+  if (typeof value !== 'string') {
+    throw new TypeError(`cheetor: ${label} must be a string`);
+  }
+}
+
+function assertOptionalString(value: unknown, label: string): void {
+  if (value !== undefined) {
+    assertString(value, label);
+  }
+}
+
+function assertFunction(value: unknown, label: string): void {
+  if (typeof value !== 'function') {
+    throw new TypeError(`cheetor: ${label} must be a function`);
+  }
+}
+
+function assertOptionalFunction(value: unknown, label: string): void {
+  if (value !== undefined) {
+    assertFunction(value, label);
+  }
+}
+
+function assertConfig(
+  config: unknown,
+): asserts config is OptionConfig | undefined {
+  if (config === undefined) {
+    return;
+  }
+
+  if (config === null || typeof config !== 'object') {
+    throw new TypeError('cheetor: option config must be an object');
+  }
+
+  const unsupported = Object.keys(config).filter((key) => key !== 'default');
+
+  if (unsupported.length > 0) {
+    throw new TypeError(
+      `cheetor: unsupported option config key(s): ${unsupported.join(', ')}; only "default" is supported`,
+    );
+  }
+}
+
 /*
 cac took an option config object (`{ default }`); Commander takes the default
 value as the third positional argument, so translate the spec before registering.
@@ -64,22 +108,10 @@ value as the third positional argument, so translate the spec before registering
 function applyOption(cmd: Command, spec: OptionSpec): void {
   const [name, description, config] = spec;
 
-  if (config) {
-    const unsupported = Object.keys(config).filter((key) => key !== 'default');
+  if (config && config.default !== undefined) {
+    cmd.addOption(cmd.createOption(name, description).default(config.default));
 
-    if (unsupported.length > 0) {
-      throw new TypeError(
-        `cheetor: unsupported option config key(s): ${unsupported.join(', ')}; only "default" is supported`,
-      );
-    }
-
-    if (config.default !== undefined) {
-      cmd.addOption(
-        cmd.createOption(name, description).default(config.default),
-      );
-
-      return;
-    }
+    return;
   }
 
   cmd.option(name, description);
@@ -177,6 +209,10 @@ class CommandBuilder implements SubcommandBuilder {
     description?: string,
     builder?: (node: SubcommandBuilder) => void,
   ): this {
+    assertString(name, 'command name');
+    assertOptionalString(description, 'command description');
+    assertOptionalFunction(builder, 'command builder');
+
     const child = this.createChild(name, description);
     builder?.(child);
 
@@ -192,18 +228,24 @@ class CommandBuilder implements SubcommandBuilder {
   }
 
   alias(name: string): this {
+    assertString(name, 'command alias');
     this.aliases.push(name);
 
     return this;
   }
 
   description(text: string): this {
+    assertString(text, 'command description');
     this.ownDescription = text;
 
     return this;
   }
 
   option(name: string, description: string, config?: OptionConfig): this {
+    assertString(name, 'option name');
+    assertString(description, 'option description');
+    assertConfig(config);
+
     this.ownOptions.push(
       config ? [name, description, config] : [name, description],
     );
@@ -212,6 +254,7 @@ class CommandBuilder implements SubcommandBuilder {
   }
 
   action(fn: (...args: unknown[]) => unknown): this {
+    assertFunction(fn, 'command action');
     this.actionFn = fn;
 
     return this;
@@ -270,11 +313,17 @@ undefined when the module has no usable `command` string.
 function toCommandBuilder(
   module: Module | undefined,
 ): CommandBuilder | undefined {
+  if (module === undefined) {
+    return undefined;
+  }
+
   if (
     module === null ||
     (typeof module !== 'object' && typeof module !== 'function')
   ) {
-    return undefined;
+    throw new TypeError(
+      'cheetor: command() expects a command name string or a module object',
+    );
   }
 
   if ('builder' in module || 'handler' in module) {
@@ -295,17 +344,27 @@ function toCommandBuilder(
 
   const node = new CommandBuilder(module.command);
 
-  if (typeof module.describe === 'string') {
+  if (module.describe !== undefined) {
     node.description(module.describe);
   }
 
-  const specs = module.options ?? [];
+  if (module.options !== undefined) {
+    if (!Array.isArray(module.options)) {
+      throw new TypeError('cheetor: module "options" must be an array');
+    }
 
-  for (const spec of specs) {
-    node.option(spec[0], spec[1], spec[2]);
+    for (const spec of module.options) {
+      if (!Array.isArray(spec) || spec.length < 2 || spec.length > 3) {
+        throw new TypeError(
+          'cheetor: module option must be a [name, description, config?] tuple',
+        );
+      }
+
+      node.option(spec[0], spec[1], spec[2]);
+    }
   }
 
-  if (typeof module.action === 'function') {
+  if (module.action !== undefined) {
     node.action(module.action);
   }
 
@@ -428,6 +487,7 @@ export class Cheetor {
   }
 
   config(func: (cli: Cli) => Cli): this {
+    assertFunction(func, 'config callback');
     this.cli = this.cli.then(func);
 
     return this;
@@ -440,7 +500,7 @@ export class Cheetor {
   ): this;
   command(module: Module): this;
   command(
-    target: string | Module,
+    target: unknown,
     description?: string,
     builder?: (node: SubcommandBuilder) => void,
     ...legacy: unknown[]
@@ -452,6 +512,9 @@ export class Cheetor {
     }
 
     if (typeof target === 'string') {
+      assertOptionalString(description, 'command description');
+      assertOptionalFunction(builder, 'command builder');
+
       const child = new CommandBuilder(target, description);
 
       builder?.(child);
@@ -461,12 +524,27 @@ export class Cheetor {
       return this;
     }
 
-    this.pending.push(() => toCommandBuilder(target));
+    if (
+      target === null ||
+      (typeof target !== 'object' && typeof target !== 'function')
+    ) {
+      throw new TypeError(
+        'cheetor: command() expects a command name string or a module object',
+      );
+    }
+
+    const node = toCommandBuilder(target as Module);
+
+    if (node) {
+      this.pending.push(() => node);
+    }
 
     return this;
   }
 
   commandFrom(path: string): this {
+    assertString(path, 'command path');
+
     this.pending.push(() =>
       importFrom<Module>(path, String(this.root)).then((module) =>
         toCommandBuilder(module),
@@ -477,6 +555,8 @@ export class Cheetor {
   }
 
   commandSafe(path: string): this {
+    assertString(path, 'command path');
+
     this.pending.push(async () => {
       const module = await importFromSafe<Module>(path, String(this.root));
 
@@ -487,12 +567,15 @@ export class Cheetor {
   }
 
   commandSmart(func: () => Module | undefined): this {
+    assertFunction(func, 'command factory');
+
     this.pending.push(() => toCommandBuilder(func()));
 
     return this;
   }
 
   website(site: string): this {
+    assertString(site, 'website');
     this.site = site;
 
     return this;

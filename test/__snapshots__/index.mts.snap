@@ -22,8 +22,6 @@ exports[`Cheetor constructor > uses pkg name when bin object has many keys 1`] =
 
 exports[`Cheetor constructor > uses single bin key when bin is a single-key object 1`] = `"one"`;
 
-exports[`Cheetor methods > command does nothing for invalid args 1`] = `0`;
-
 exports[`Cheetor methods > command handles missing description 1`] = `""`;
 
 exports[`Cheetor methods > command handles module without description 1`] = `""`;
