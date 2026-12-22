@@ -177,9 +177,31 @@ exports[`help rendering > applies the help option label to every command 2`] = `
 }
 `;
 
+exports[`help rendering > keeps website when site cannot be parsed as a URL 1`] = `
+[
+  {
+    "position": "after",
+    "text": "
+Website: not a url
+
+Repository: https://github.com/a/b",
+  },
+]
+`;
+
 exports[`help rendering > omits the version header when no version 1`] = `false`;
 
 exports[`help rendering > omits website when site equals repository 1`] = `
+[
+  {
+    "position": "after",
+    "text": "
+Repository: https://github.com/a/b",
+  },
+]
+`;
+
+exports[`help rendering > omits website when site equals repository with trailing slash 1`] = `
 [
   {
     "position": "after",

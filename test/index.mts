@@ -880,6 +880,30 @@ describe('help rendering', () => {
     ).toMatchSnapshot();
   });
 
+  it('omits website when site equals repository with trailing slash', async () => {
+    const { c, cli } = makeCheetor({
+      name: 'test',
+      repository: { url: 'git+https://github.com/a/b.git' },
+    });
+    c.website('https://github.com/a/b/');
+    await c.setup();
+    expect(
+      cli.helpTexts.filter((entry) => entry.position === 'after'),
+    ).toMatchSnapshot();
+  });
+
+  it('keeps website when site cannot be parsed as a URL', async () => {
+    const { c, cli } = makeCheetor({
+      name: 'test',
+      repository: { url: 'git+https://github.com/a/b.git' },
+    });
+    c.website('not a url');
+    await c.setup();
+    expect(
+      cli.helpTexts.filter((entry) => entry.position === 'after'),
+    ).toMatchSnapshot();
+  });
+
   it('omits website when site is empty', async () => {
     const { c, cli } = makeCheetor({ name: 'test', homepage: '' });
     c.website('');

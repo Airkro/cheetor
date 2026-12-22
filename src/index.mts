@@ -143,6 +143,18 @@ function repositoryText(repository: string): string {
   return repository.replace(/^git\+/, '').replace(/\.git$/, '');
 }
 
+function normalizeLocation(value: string): string {
+  try {
+    return new URL(value).href.replace(/\/+$/, '');
+  } catch {
+    return value.replace(/\/+$/, '');
+  }
+}
+
+function isSameLocation(left: string, right: string): boolean {
+  return normalizeLocation(left) === normalizeLocation(right);
+}
+
 /*
 Nested subcommands on top of Commander. Commander matches a real command tree and
 already handles option inheritance: an ancestor's option can appear after a
@@ -438,7 +450,7 @@ export class Cheetor {
   private decorateHelp(cli: Command): void {
     const { homepage, repository, site = homepage, version } = this;
     const repositoryLabel = repositoryText(repository);
-    const hasWebsite = Boolean(site && site !== repositoryLabel);
+    const hasWebsite = Boolean(site && !isSameLocation(site, repositoryLabel));
 
     const footer: string[] = [];
 
