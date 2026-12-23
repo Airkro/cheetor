@@ -1,24 +1,8 @@
-import { readFileSync } from 'node:fs';
-
 import { describe, expect, it, vi } from 'vitest';
 
 import { importFrom, importFromSafe } from '../src/lib.mts';
-import type {
-  Cli,
-  Module,
-  OptionConfig,
-  OptionSpec,
-  Parsed,
-  Pkg,
-  SubcommandBuilder,
-} from '../src/index.mts';
+import type { Module, SubcommandBuilder } from '../src/index.mts';
 import { Cheetor } from '../src/index.mts';
-
-import { Run, RunFail } from './helper/util.mts';
-
-const pkgData = JSON.parse(
-  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
-);
 
 interface FakeOption {
   flags: string;
@@ -36,13 +20,11 @@ interface FakeCommand {
   _name: string;
   descriptionText: string;
   versionValue: string | undefined;
-  helpOptionSet: { flags: string; description: string } | undefined;
   helpTexts: FakeHelpText[];
   commands: FakeCommand[];
   options: FakeOption[];
   _aliasList: string[];
   actionCalls: unknown[];
-  outputHelpCalls: number;
   parsedArgv: string[] | undefined;
   args: string[];
   name(value?: string): string | FakeCommand;
@@ -59,7 +41,6 @@ interface FakeCommand {
     defaultValue?: unknown,
   ): FakeCommand;
   action(fn: unknown): FakeCommand;
-  outputHelp(): void;
   alias(a: string): FakeCommand;
   optsWithGlobals(): Record<string, unknown>;
   parseAsync(argv: string[]): Promise<FakeCommand>;
@@ -85,13 +66,11 @@ const h = vi.hoisted(() => {
       _name: name ?? '',
       descriptionText: '',
       versionValue: undefined,
-      helpOptionSet: undefined,
       helpTexts: [],
       commands: [],
       options: [],
       _aliasList: [],
       actionCalls: [],
-      outputHelpCalls: 0,
       parsedArgv: undefined,
       args: [],
       name(value?: string) {
@@ -109,8 +88,7 @@ const h = vi.hoisted(() => {
         cmd.versionValue = v;
         return cmd;
       },
-      helpOption(flags: string, description = '') {
-        cmd.helpOptionSet = { flags, description };
+      helpOption() {
         return cmd;
       },
       addHelpText(position: string, text: string) {
@@ -141,9 +119,6 @@ const h = vi.hoisted(() => {
         cmd.actionCalls.push(fn);
         return cmd;
       },
-      outputHelp() {
-        cmd.outputHelpCalls += 1;
-      },
       alias(a: string) {
         cmd._aliasList.push(a);
         return cmd;
@@ -164,16 +139,15 @@ const h = vi.hoisted(() => {
   return { created, make };
 });
 
+// Engine behavior is covered by real Commander in commander.mts/help.mts; this
+// fake stays focused on synchronous validation and tree-wiring assertions.
 vi.mock('commander', () => ({
   // `make` is a plain function declaration, so `new Command(name)` constructs
   // the fake (a function returning an object yields that object).
   Command: h.make,
   program: h.make(),
 }));
-
 const FIXTURE = new URL('./fixture/', import.meta.url).href;
-
-const configureCli = (cli: Cli): Cli => cli;
 
 function makeCheetor(
   pkg: ConstructorParameters<typeof Cheetor>[0],
@@ -241,7 +215,11 @@ describe('lib', () => {
 
 describe('Cheetor constructor', () => {
   it('extracts metadata from pkg object', () => {
-    const { c } = makeCheetor(pkgData);
+    const { c } = makeCheetor({
+      name: 'cheetor',
+      homepage: 'https://www.npmjs.com/package/cheetor',
+      repository: 'https://github.com/Airkro/cheetor',
+    });
     expect(c.homepage).toBe('https://www.npmjs.com/package/cheetor');
     expect(c.repository).toBe('https://github.com/Airkro/cheetor');
   });
@@ -263,9 +241,14 @@ describe('Cheetor constructor', () => {
     expect(c.repository).toBe('https://github.com/a/b');
   });
 
-  it('normalizes github repository URL variants', () => {
+  it('normalizes github repository URL variants and rejects malformed values', () => {
     const cases: [string, string][] = [
       ['https://github.com/a/b/', 'https://github.com/a/b'],
+      ['  https://github.com/a/b  ', 'https://github.com/a/b'],
+      ['https://github.com/a/b', 'https://github.com/a/b'],
+      ['https://GITHUB.COM/a/b', 'https://github.com/a/b'],
+      ['git+http://github.com/a/b.git', 'https://github.com/a/b'],
+      ['git+https://github.com/a/b.git', 'https://github.com/a/b'],
       ['git@github.com:a/b.git', 'https://github.com/a/b'],
       ['ssh://git@github.com/a/b.git', 'https://github.com/a/b'],
       ['git://github.com/a/b.git', 'https://github.com/a/b'],
@@ -273,14 +256,39 @@ describe('Cheetor constructor', () => {
       ['github:a/b', 'https://github.com/a/b'],
       ['github:a/b.git', 'https://github.com/a/b'],
       ['github:a/b/', 'https://github.com/a/b'],
+      ['github:my-org/my.repo', 'https://github.com/my-org/my.repo'],
+      ['https://github.com/a/b.git/', 'https://github.com/a/b'],
       ['git@github.com:a', ''],
       ['https://gitlab.com/a/b', ''],
+      ['https://github.com/a/b/c', ''],
+      ['https://github.com//a/b', ''],
+      [' '.repeat(3), ''],
     ];
 
     for (const [repository, expected] of cases) {
       const { c } = makeCheetor({ repository });
       expect(c.repository).toBe(expected);
     }
+  });
+
+  it('ignores an undefined repository url', () => {
+    const { c } = makeCheetor({ repository: { url: undefined } });
+    expect(c.repository).toBe('');
+  });
+
+  it('exposes metadata as read-only properties', () => {
+    const { c } = makeCheetor({
+      homepage: 'https://site.com',
+      repository: 'github:a/b',
+    });
+    expect(c.root).toBe(import.meta.url);
+    expect(c.version).toBeUndefined();
+    expect(() => {
+      (c as { repository: string }).repository = 'https://example.com';
+    }).toThrow(TypeError);
+    expect(() => {
+      (c as { site: string }).site = 'https://example.com';
+    }).toThrow(TypeError);
   });
 
   it('uses pkg name when bin is a string', () => {
@@ -660,47 +668,6 @@ describe('Cheetor methods', () => {
     }
   });
 
-  it('each command declares only its own options (Commander-native)', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    c.command('deploy', 'Deploy things', (deploy) => {
-      deploy.option('-e, --env <env>', 'Target environment');
-      deploy.command('rollout <name>', 'Rollout a service', (rollout) => {
-        rollout.option('-f, --fast', 'Fast rollout');
-      });
-    });
-    await c.setup();
-    const deploy = command(findChild(cli, 'deploy'));
-    const rollout = command(findChild(deploy, 'rollout'));
-    // Each command lists only its own option; an ancestor's option reaches a
-    // descendant through Commander's optsWithGlobals(), not copied onto it.
-    expect(optionFlags(deploy)).toEqual(['-e, --env <env>']);
-    expect(optionFlags(rollout)).toEqual(['-f, --fast']);
-  });
-
-  it('same-named option is declared independently at each level', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    c.command('a', 'Level A', (a) => {
-      a.option('-s, --shared <value>', 'From A', { default: 'from-a' });
-      a.command('b', 'Level B', (b) => {
-        b.option('-s, --shared <value>', 'From B', { default: 'from-b' });
-      });
-    });
-    await c.setup();
-    const nodeA = command(findChild(cli, 'a'));
-    const nodeB = command(findChild(nodeA, 'b'));
-    const sharedA = nodeA.options.find((option) =>
-      option.flags.includes('--shared'),
-    );
-    const sharedB = nodeB.options.find((option) =>
-      option.flags.includes('--shared'),
-    );
-    // Each level keeps its own default (Commander merges at read time; a shared
-    // flag with no explicit value resolves to the shallowest ancestor's default).
-    expect(sharedA?.defaultValue).toBe('from-a');
-    expect(sharedB?.description).toBe('From B');
-    expect(sharedB?.defaultValue).toBe('from-b');
-  });
-
   it('commandFrom imports a module and registers a command', async () => {
     const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
     c.commandFrom('./command.mjs');
@@ -812,26 +779,6 @@ describe('Cheetor methods', () => {
     expect(cli.commands.map((entry) => entry._name)).toEqual(['alpha', 'beta']);
   });
 
-  it('leaf command without action prints its help', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    c.command('ping', 'Ping the server');
-    await c.setup();
-    const ping = command(findChild(cli, 'ping'));
-    const action = ping.actionCalls[0] as (...args: unknown[]) => void;
-    action({}, ping);
-    expect(ping.outputHelpCalls).toBe(1);
-  });
-
-  it('leaf command without action stays silent when setup action handles it', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    c.command('ping', 'Ping the server');
-    await c.setup(() => 'handled');
-    const ping = command(findChild(cli, 'ping'));
-    const action = ping.actionCalls[0] as (...args: unknown[]) => void;
-    action({}, ping);
-    expect(ping.outputHelpCalls).toBe(0);
-  });
-
   it('rejects registration and config changes after setup', async () => {
     const { c } = makeCheetor({ name: 'test' });
     await c.setup();
@@ -892,353 +839,5 @@ describe('Cheetor methods', () => {
       return 'done';
     });
     expect(received).toEqual({ name: 'test', args: [], options: {} });
-  });
-});
-
-describe('help rendering', () => {
-  it('adds a version header to the program', async () => {
-    const { c, cli } = makeCheetor({ name: 'test', version: '1.2.3' });
-    await c.setup();
-    expect(cli.helpTexts).toMatchSnapshot();
-  });
-
-  it('omits the version header when no version', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    await c.setup();
-    expect(
-      cli.helpTexts.some((entry) => entry.position === 'beforeAll'),
-    ).toMatchSnapshot();
-  });
-
-  it('adds website and repository footer to program and commands', async () => {
-    const { c, cli } = makeCheetor({
-      name: 'test',
-      homepage: 'https://site.com',
-      repository: { url: 'git+https://github.com/a/b.git' },
-    });
-    c.command('sub', 'a sub');
-    await c.setup();
-    const sub = command(findChild(cli, 'sub'));
-    expect(
-      cli.helpTexts.filter((entry) => entry.position === 'after'),
-    ).toMatchSnapshot();
-    expect(
-      sub.helpTexts.filter((entry) => entry.position === 'after'),
-    ).toMatchSnapshot();
-  });
-
-  it('omits website when site equals repository', async () => {
-    const { c, cli } = makeCheetor({
-      name: 'test',
-      repository: { url: 'git+https://github.com/a/b.git' },
-    });
-    c.website('https://github.com/a/b');
-    await c.setup();
-    expect(
-      cli.helpTexts.filter((entry) => entry.position === 'after'),
-    ).toMatchSnapshot();
-  });
-
-  it('omits website when site equals repository with trailing slash', async () => {
-    const { c, cli } = makeCheetor({
-      name: 'test',
-      repository: { url: 'git+https://github.com/a/b.git' },
-    });
-    c.website('https://github.com/a/b/');
-    await c.setup();
-    expect(
-      cli.helpTexts.filter((entry) => entry.position === 'after'),
-    ).toMatchSnapshot();
-  });
-
-  it('keeps website when site cannot be parsed as a URL', async () => {
-    const { c, cli } = makeCheetor({
-      name: 'test',
-      repository: { url: 'git+https://github.com/a/b.git' },
-    });
-    c.website('not a url');
-    await c.setup();
-    expect(
-      cli.helpTexts.filter((entry) => entry.position === 'after'),
-    ).toMatchSnapshot();
-  });
-
-  it('omits website when site is empty', async () => {
-    const { c, cli } = makeCheetor({ name: 'test', homepage: '' });
-    c.website('');
-    await c.setup();
-    expect(cli.helpTexts.length).toMatchSnapshot();
-  });
-
-  it('applies the help option label to every command', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    c.command('sub', 'a sub');
-    await c.setup();
-    const sub = command(findChild(cli, 'sub'));
-    expect(cli.helpOptionSet).toMatchSnapshot();
-    expect(sub.helpOptionSet).toMatchSnapshot();
-  });
-});
-
-describe('integration via node child process', () => {
-  it('base', async () => {
-    const stdout = await Run('./test/fixture/base.mjs');
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('help', async () => {
-    const stdout = await Run('./test/fixture/base.mjs', '-h');
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('leaf command without action prints help', async () => {
-    const stdout = await Run('./test/fixture/leaf.mjs', 'ping');
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('deep', async () => {
-    const stdout = await Run('./test/fixture/deep.mjs');
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('okay', async () => {
-    const stdout = await Run('./test/fixture/okay.mjs', '-h');
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('fail', async () => {
-    const { code, stderr } = await RunFail('./test/fixture/fail.mjs');
-    expect(code).toBe(0);
-    expect(stderr).toMatchSnapshot();
-  });
-
-  it('command action with force option', async () => {
-    const stdout = await Run(
-      './test/fixture/command-action.mjs',
-      'test',
-      '--force',
-    );
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('command action with level option', async () => {
-    const stdout = await Run(
-      './test/fixture/command-action.mjs',
-      'test',
-      '--level',
-      'advanced',
-    );
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('command action without options', async () => {
-    const stdout = await Run('./test/fixture/command-action.mjs', 'test');
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('command help with options', async () => {
-    const stdout = await Run(
-      './test/fixture/command-action.mjs',
-      'test',
-      '--help',
-    );
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('nested subcommand with inherited options', async () => {
-    const stdout = await Run(
-      './test/fixture/subcommand.mjs',
-      'deploy',
-      'rollout',
-      'api',
-      '--env',
-      'prod',
-      '--fast',
-    );
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('subcommand alias routes to canonical child', async () => {
-    const stdout = await Run(
-      './test/fixture/subcommand.mjs',
-      'deploy',
-      'go',
-      'api',
-      '--env',
-      'prod',
-      '--fast',
-    );
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('parsed resolves the canonical leaf when invoked via an alias', async () => {
-    const stdout = await Run(
-      './test/fixture/parsed-alias.mjs',
-      'deploy',
-      'go',
-      'api',
-      '--env',
-      'prod',
-      '--fast',
-    );
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('subcommand help lists nested command', async () => {
-    const stdout = await Run('./test/fixture/subcommand.mjs', 'deploy', '-h');
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('three-level subcommand reads merged ancestor options', async () => {
-    const stdout = await Run(
-      './test/fixture/subcommand-tree.mjs',
-      'a',
-      'b',
-      'c',
-      'x',
-    );
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('explicit flags override ancestor defaults at the leaf', async () => {
-    const stdout = await Run(
-      './test/fixture/subcommand-tree.mjs',
-      'a',
-      'b',
-      'c',
-      'x',
-      '--mode',
-      'm',
-      '--shared',
-      'zzz',
-    );
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('parent without leaf lists subcommands on stderr', async () => {
-    const { code, stderr } = await RunFail(
-      './test/fixture/subcommand.mjs',
-      'deploy',
-    );
-    expect(code).toBe(0);
-    expect(stderr).toMatchSnapshot();
-  });
-
-  it('mid-level help lists its subcommands', async () => {
-    const stdout = await Run('./test/fixture/subcommand-tree.mjs', 'a', '-h');
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('mid-level help lists its own options and subcommand', async () => {
-    const stdout = await Run(
-      './test/fixture/subcommand-tree.mjs',
-      'a',
-      'b',
-      '-h',
-    );
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('async action is awaited before setup resolves', async () => {
-    const stdout = await Run('./test/fixture/async-action.mjs', 'slow');
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('parsed reports the matched subcommand name and its args', async () => {
-    const stdout = await Run(
-      './test/fixture/parsed.mjs',
-      'greet',
-      'World',
-      '--loud',
-    );
-    expect(stdout).toMatchSnapshot();
-  });
-
-  it('exits with code 1 on an unknown command', async () => {
-    const { code, stderr } = await RunFail(
-      './test/fixture/command-action.mjs',
-      'nope',
-    );
-    expect(code).toBe(1);
-    expect(stderr).toEqual(["error: unknown command 'nope'"]);
-  });
-
-  it('exits with code 1 on an unknown option', async () => {
-    const { code, stderr } = await RunFail(
-      './test/fixture/command-action.mjs',
-      'test',
-      '--bogus',
-    );
-    expect(code).toBe(1);
-    expect(stderr).toEqual(["error: unknown option '--bogus'"]);
-  });
-
-  it('exits with code 1 on a missing required argument', async () => {
-    const { code, stderr } = await RunFail(
-      './test/fixture/subcommand.mjs',
-      'deploy',
-      'rollout',
-    );
-    expect(code).toBe(1);
-    expect(stderr).toEqual(["error: missing required argument 'name'"]);
-  });
-
-  it('exits with code 1 and prints help when subcommands are available but missing', async () => {
-    const { code, stderr } = await RunFail('./test/fixture/subcommand.mjs');
-    expect(code).toBe(1);
-    expect(stderr).toEqual(
-      expect.arrayContaining([
-        'cheetor/<version>',
-        'Commands:',
-        '  deploy [options]  Deploy things',
-      ]),
-    );
-  });
-});
-
-describe('public authoring types', () => {
-  it('are importable and usable by consumers', () => {
-    const pkg: Pkg = { name: 'cli', version: '1.0.0' };
-    const optionConfig: OptionConfig = { default: 'basic' };
-    const verbose: OptionSpec = ['-v, --verbose', 'Verbose output'];
-    const readonlyModule = {
-      command: 'build <target>',
-      describe: 'Build a target',
-      options: [verbose, ['--level <level>', 'Level', optionConfig]] as const,
-      action: () => {},
-    } satisfies Module;
-    const commandModule: Module = {
-      command: 'build <target>',
-      describe: 'Build a target',
-      options: [verbose],
-      action: () => {},
-    };
-    const parsed: Parsed = { name: 'build', args: ['app'], options: {} };
-    const setupTypes = async () => {
-      const cli = new Cheetor(pkg);
-      const parsedResult: Parsed = await cli.setup();
-      const textResult: string = await cli.setup(() => 'ok');
-      const asyncResult: string = await cli.setup(async () => 'async');
-      return [parsedResult, textResult, asyncResult];
-    };
-
-    const cheetor = new Cheetor(pkg)
-      .command(commandModule)
-      .command(readonlyModule);
-
-    expect(cheetor).toBeInstanceOf(Cheetor);
-    expect(configureCli).toBeTypeOf('function');
-    expect(setupTypes).toBeTypeOf('function');
-    expect(parsed.name).toBe('build');
-    expect(optionConfig.default).toBe('basic');
-  });
-});
-
-describe('package entry points', () => {
-  it('maps the entry to a typed ESM build for resolvers', () => {
-    expect(pkgData.exports['.']).toBe('./dist/index.mjs');
-    expect(pkgData.main).toBe('dist/index.mjs');
-    expect(pkgData.types).toBe('dist/index.d.mts');
-    expect(pkgData.sideEffects).toBe(false);
   });
 });

@@ -1,0 +1,128 @@
+import { describe, expect, it } from 'vitest';
+
+import { Cheetor } from '../src/index.mts';
+
+import { withArgv } from './helper/argv.mts';
+
+async function captureHelp(
+  cheetor: Cheetor,
+  args: string[] = [],
+): Promise<string> {
+  let output = '';
+  await withArgv(['node', 'test', ...args], async () => {
+    await cheetor
+      .config((cli) => {
+        cli.exitOverride();
+        cli.configureOutput({
+          writeOut: (text) => {
+            output += text;
+          },
+          writeErr: (text) => {
+            output += text;
+          },
+        });
+        return cli;
+      })
+      .setup()
+      .catch((error: unknown) => {
+        const { code } = error as { code?: string };
+
+        if (code !== 'commander.helpDisplayed') {
+          throw error;
+        }
+      });
+  });
+
+  return output;
+}
+
+function buildWithSubcommand(): Cheetor {
+  return new Cheetor({ name: 'test' }).command('sub', 'a sub');
+}
+
+function buildWithWebsite(): Cheetor {
+  return new Cheetor({
+    name: 'test',
+    version: '1.2.3',
+    homepage: 'https://site.com',
+    repository: { url: 'git+https://github.com/a/b.git' },
+  }).command('sub', 'a sub');
+}
+
+describe('help rendering', () => {
+  it('adds the version header before all command help', async () => {
+    const rootHelp = await captureHelp(buildWithWebsite(), ['-h']);
+    const subHelp = await captureHelp(buildWithWebsite(), ['sub', '-h']);
+
+    expect(rootHelp.startsWith('test/1.2.3\n')).toBe(true);
+    expect(subHelp.startsWith('test/1.2.3\n')).toBe(true);
+  });
+
+  it('omits the version header when no version', async () => {
+    const output = await captureHelp(new Cheetor({ name: 'test' }), ['-h']);
+    expect(output.startsWith('Usage:')).toBe(true);
+  });
+
+  it('adds website and repository footer to program and commands', async () => {
+    const rootHelp = await captureHelp(buildWithWebsite(), ['-h']);
+    const subHelp = await captureHelp(buildWithWebsite(), ['sub', '-h']);
+
+    for (const output of [rootHelp, subHelp]) {
+      expect(output).toContain('Website: https://site.com');
+      expect(output).toContain('Repository: https://github.com/a/b');
+    }
+  });
+
+  it('omits website when site equals repository', async () => {
+    for (const site of ['https://github.com/a/b', 'https://github.com/a/b/']) {
+      const output = await captureHelp(
+        new Cheetor({
+          name: 'test',
+          repository: { url: 'git+https://github.com/a/b.git' },
+        }).website(site),
+        ['-h'],
+      );
+      expect(output).toContain('Repository: https://github.com/a/b');
+      expect(output).not.toContain('Website:');
+    }
+  });
+
+  it('keeps website when site cannot be parsed as a URL', async () => {
+    const output = await captureHelp(
+      new Cheetor({
+        name: 'test',
+        repository: { url: 'git+https://github.com/a/b.git' },
+      }).website('not a url'),
+      ['-h'],
+    );
+    expect(output).toContain('Website: not a url');
+    expect(output).toContain('Repository: https://github.com/a/b');
+  });
+
+  it('shows website without a repository footer', async () => {
+    const output = await captureHelp(
+      new Cheetor({ name: 'test', homepage: 'https://site.com' }),
+      ['-h'],
+    );
+    expect(output).toContain('Website: https://site.com');
+    expect(output).not.toContain('Repository:');
+  });
+
+  it('omits both footer entries when site is empty', async () => {
+    const output = await captureHelp(
+      new Cheetor({ name: 'test', homepage: '' }).website(''),
+      ['-h'],
+    );
+    expect(output).not.toContain('Website:');
+    expect(output).not.toContain('Repository:');
+  });
+
+  it('applies the help option label to every command', async () => {
+    const rootHelp = await captureHelp(buildWithSubcommand(), ['-h']);
+    const subHelp = await captureHelp(buildWithSubcommand(), ['sub', '-h']);
+
+    for (const output of [rootHelp, subHelp]) {
+      expect(output).toMatch(/-h, --help\s+Display this message/);
+    }
+  });
+});
