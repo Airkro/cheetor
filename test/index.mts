@@ -837,6 +837,18 @@ describe('Cheetor methods', () => {
     ).toHaveLength(1);
   });
 
+  it('runs the setup action on every repeated setup call', async () => {
+    const { c } = makeCheetor({ name: 'test' });
+    const seen: string[] = [];
+    await c.setup(() => {
+      seen.push('first');
+    });
+    await c.setup(() => {
+      seen.push('second');
+    });
+    expect(seen).toEqual(['first', 'second']);
+  });
+
   it('website stores site', async () => {
     const { c } = makeCheetor({ name: 'test' });
     c.website('https://site.com');

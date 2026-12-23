@@ -75,8 +75,8 @@ A leaf command without an action prints its own help instead of exiting silently
 
 Every node inside a builder callback exposes:
 
-- `command(name, description?, builder?)` — add a child. `name` may carry positionals, e.g. `rollout <name>` or `rm [file]`.
-- `option(name, description?, config?)` — add an option, declared on this node only. Descendants reach an ancestor's option through Commander's option
+- `command(name, description?, builder?)` — add a child. `name` may carry positionals, e.g. `rollout <name>` or `rm [file]`. Duplicate sibling names throw.
+- `option(name, description, config?)` — add an option, declared on this node only. `name` must start with `-` (e.g. `-f, --fast`, `--level <level>`). Descendants reach an ancestor's option through Commander's option
   inheritance (`optsWithGlobals()`): an explicitly passed value applies where it
   is read, while a flag that is not set resolves to the shallowest ancestor that
   declares a default.
@@ -84,7 +84,10 @@ Every node inside a builder callback exposes:
 - `alias(name)` — an alternate name that routes to this command.
 - `description(text)` — set or change the description.
 
-`config` is `{ default }` — it sets the option's default value.
+`config` is `{ default }` — it sets the option's default value. Other keys throw.
+
+Invalid arguments (wrong types, malformed flags, unsupported config keys, yargs-style module
+fields) fail fast with a `TypeError` whose message starts with `cheetor:`.
 
 ## Command modules
 
@@ -94,7 +97,9 @@ A command can also be registered from a module object, or loaded from a file pat
 type Module = {
   command?: string;
   describe?: string;
-  options?: Array<[name: string, description: string, config?: object]>;
+  options?: Array<
+    [name: string, description: string, config?: { default?: unknown }]
+  >;
   action?: (...args: unknown[]) => unknown;
 };
 ```
@@ -109,6 +114,9 @@ type Module = {
 `path` is resolved against the second constructor argument (`root`), which **must be a
 directory URL**. Use `new URL('./', import.meta.url)` — not a bare `import.meta.url` (that is
 the entry _file_, so a `./` path would resolve beneath it and fail).
+
+All loaders are resolved in parallel during `setup()` (preserving registration order), and
+duplicate top-level command names are rejected once every loader has resolved.
 
 ```mjs
 new Cheetor(pkg, new URL('./', import.meta.url))
@@ -142,6 +150,15 @@ await new Cheetor(pkg, new URL('./', import.meta.url)).setup((parsed) => {
 `name` is the matched command's canonical name, `args` are its positional arguments, and `options`
 are the command's own options merged with its ancestors'.
 
+`setup()` parses once and caches the result: later calls return the same `parsed` without
+re-parsing. If you pass an action, it runs on every `setup()` call with that cached `parsed`.
+Whether a leaf command without an action prints its help is decided by the first `setup()` call
+(an action callback silences it). Commands, `config()`, and `website()` must be registered before
+`setup()`; calling them afterwards throws.
+
+The `Cli` type exported from `cheetor` is Commander's `Command` class, for typing the value passed
+to `config()`.
+
 ## Migrating from yargs
 
 - `middleware()` is removed; use Commander hooks through `config()`, e.g.
@@ -149,8 +166,12 @@ are the command's own options merged with its ancestors'.
 - `config()` receives a Commander `Command`; yargs-only chaining APIs are not available.
 - Command modules use `options` / `action`; yargs `builder` / `handler` fields and non-string
   `command` values are rejected. Option config only supports `{ default }`; other keys throw.
+- Validation is fail-fast: wrong types, malformed option flags (must start with `-`), unsupported
+  config keys, and duplicate command names throw a `TypeError` prefixed with `cheetor:`. Register
+  commands and call `config()` before `setup()`; mutating afterwards throws.
 - `Parsed` is `{ name, args, options }` instead of the yargs argv object.
 - Help follows Commander: `-h` includes the version header and footer on every command, the built-in
   `help [command]` appears in the commands list, and invoking a program that has subcommands without
-  arguments prints the full help and exits with status 1.
+  arguments prints the full help and exits with status 1. A leaf command without an action prints
+  its own help (unless the first `setup()` call passed an action callback).
 - Node.js `>= 22.12.0` is required, matching Commander.

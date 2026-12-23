@@ -180,7 +180,7 @@ ancestor-option copying of its own — it stays a thin preset over the engine.
 */
 /**
 The public surface handed to a `builder` callback: only the fluent authoring
-methods. The engine-lowering plumbing (`build`, `createChild`, `registerModule`,
+methods. The engine-lowering plumbing (`build`, `createChild`, `toCommandBuilder`,
 ...) stays internal to cheetor so callers cannot drive the Commander
 construction directly or be tripped by `command()` returning `this`.
 */
