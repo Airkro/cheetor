@@ -183,8 +183,6 @@ export interface SubcommandBuilder {
 class CommandBuilder implements SubcommandBuilder {
   private rawName: string;
 
-  private token: string;
-
   private ownDescription = '';
 
   private ownOptions: OptionSpec[] = [];
@@ -194,6 +192,8 @@ class CommandBuilder implements SubcommandBuilder {
   private aliases: string[] = [];
 
   private children = new Map<string, CommandBuilder>();
+
+  readonly token: string;
 
   constructor(rawName: string, description?: string) {
     this.rawName = rawName;
@@ -209,6 +209,10 @@ class CommandBuilder implements SubcommandBuilder {
   }
 
   private adopt(child: CommandBuilder): void {
+    if (this.children.has(child.token)) {
+      throw new TypeError(`cheetor: duplicate command "${child.token}"`);
+    }
+
     this.children.set(child.token, child);
   }
 
@@ -256,6 +260,13 @@ class CommandBuilder implements SubcommandBuilder {
   option(name: string, description: string, config?: OptionConfig): this {
     assertString(name, 'option name');
     assertString(description, 'option description');
+
+    if (!/^-\S/.test(name)) {
+      throw new TypeError(
+        'cheetor: option name must be a flag starting with "-"',
+      );
+    }
+
     assertConfig(config);
 
     this.ownOptions.push(
@@ -490,9 +501,19 @@ export class Cheetor {
 
   private async prepare(cli: Cli, hasSetupAction: boolean): Promise<Parsed> {
     const nodes = await Promise.all(this.pending.map((load) => load()));
+    const seen = new Set<string>();
 
-    for (const node of nodes) {
-      node?.build(cli, this.sink);
+    const loaded = nodes.filter(
+      (node): node is CommandBuilder => node !== undefined,
+    );
+
+    for (const node of loaded) {
+      if (seen.has(node.token)) {
+        throw new TypeError(`cheetor: duplicate command "${node.token}"`);
+      }
+
+      seen.add(node.token);
+      node.build(cli, this.sink);
     }
 
     this.sink.hasSetupAction = hasSetupAction;

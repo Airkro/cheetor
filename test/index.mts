@@ -387,6 +387,23 @@ describe('Cheetor methods', () => {
     expect(cli.commands.length).toBe(0);
   });
 
+  it('rejects duplicate top-level command names', async () => {
+    const { c } = makeCheetor({ name: 'test' });
+    c.command('dup', 'First');
+    c.command('dup', 'Second');
+    await expect(c.setup()).rejects.toThrow('duplicate command "dup"');
+  });
+
+  it('rejects duplicate nested command names', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    expect(() =>
+      c.command('parent', 'Parent', (parent) => {
+        parent.command('child', 'Child');
+        parent.command('child', 'Child again');
+      }),
+    ).toThrow('duplicate command "child"');
+  });
+
   it('command rejects invalid targets', () => {
     for (const invalid of [null, 123, false, undefined]) {
       const { c } = makeCheetor({ name: 'test' });
@@ -458,6 +475,10 @@ describe('Cheetor methods', () => {
         'option name must be a string',
       ],
       [
+        { command: 'x', options: [['verbose', 'Verbose']] },
+        'option name must be a flag starting with "-"',
+      ],
+      [
         { command: 'x', handler: () => {} },
         'yargs-style module fields "builder"/"handler" are not supported',
       ],
@@ -495,6 +516,14 @@ describe('Cheetor methods', () => {
       [
         (node) => node.option(123 as never, 'd'),
         'option name must be a string',
+      ],
+      [
+        (node) => node.option('verbose', 'Verbose'),
+        'option name must be a flag starting with "-"',
+      ],
+      [
+        (node) => node.option('-', 'Dash'),
+        'option name must be a flag starting with "-"',
       ],
       [
         (node) => node.option('--x', 123 as never),
