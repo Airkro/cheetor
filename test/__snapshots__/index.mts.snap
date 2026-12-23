@@ -117,7 +117,7 @@ exports[`integration via node child process > command action without options 1`]
 
 exports[`integration via node child process > command help with options 1`] = `
 [
-  "cheetor/0.15.0",
+  "cheetor/<version>",
   "",
   "Usage: cheetor test [options]",
   "",
@@ -156,7 +156,7 @@ exports[`integration via node child process > fail 1`] = `
 
 exports[`integration via node child process > help 1`] = `
 [
-  "cheetor/0.15.0",
+  "cheetor/<version>",
   "",
   "Usage: cheetor [options]",
   "",
@@ -172,7 +172,7 @@ exports[`integration via node child process > help 1`] = `
 
 exports[`integration via node child process > leaf command without action prints help 1`] = `
 [
-  "cheetor/0.15.0",
+  "cheetor/<version>",
   "",
   "Usage: cheetor ping [options]",
   "",
@@ -189,7 +189,7 @@ exports[`integration via node child process > leaf command without action prints
 
 exports[`integration via node child process > mid-level help lists its own options and subcommand 1`] = `
 [
-  "cheetor/0.15.0",
+  "cheetor/<version>",
   "",
   "Usage: cheetor a b [options] [command]",
   "",
@@ -210,7 +210,7 @@ exports[`integration via node child process > mid-level help lists its own optio
 
 exports[`integration via node child process > mid-level help lists its subcommands 1`] = `
 [
-  "cheetor/0.15.0",
+  "cheetor/<version>",
   "",
   "Usage: cheetor a [options] [command]",
   "",
@@ -238,7 +238,7 @@ exports[`integration via node child process > nested subcommand with inherited o
 
 exports[`integration via node child process > okay 1`] = `
 [
-  "cheetor/0.15.0",
+  "cheetor/<version>",
   "",
   "Usage: cheetor [options] [command]",
   "",
@@ -284,7 +284,7 @@ exports[`integration via node child process > subcommand alias routes to canonic
 
 exports[`integration via node child process > subcommand help lists nested command 1`] = `
 [
-  "cheetor/0.15.0",
+  "cheetor/<version>",
   "",
   "Usage: cheetor deploy [options] [command]",
   "",

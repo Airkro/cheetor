@@ -1,15 +1,25 @@
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
+const { version } = JSON.parse(
+  readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
+) as { version: string };
+
+function maskVersion(text: string): string {
+  return text.replaceAll(`/${version}`, '/<version>');
+}
 
 class RunError extends Error {
   info: string[];
 
-  constructor(error: { message: string }) {
-    super(error.message);
+  constructor(error: { message: string }, options: ErrorOptions) {
+    const message = maskVersion(error.message);
+
+    super(message, options);
     this.name = 'RunError';
-    this.info = error.message.trim().split(/\r\n|\n/);
+    this.info = message.trim().split(/\r\n|\n/);
   }
 }
 
@@ -20,9 +30,11 @@ export function Run(...args: string[]): Promise<string[]> {
         throw new Error(stderr);
       }
 
-      return stdout.trim().split(/\r\n|\n/);
+      return maskVersion(stdout)
+        .trim()
+        .split(/\r\n|\n/);
     })
     .catch((error: { message: string }) => {
-      throw new RunError(error);
+      throw new RunError(error, { cause: error });
     });
 }
