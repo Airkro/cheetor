@@ -8,16 +8,16 @@ objects, option lists, `setup()` handlers, and the `pkg` passed to `Cheetor`.
 */
 export type Bin = string | Record<string, string> | undefined;
 
-export type OptionConfig = { default?: unknown } & object;
+export type OptionConfig = { default?: unknown };
 
 export type OptionSpec =
-  | [name: string, description: string]
-  | [name: string, description: string, config: OptionConfig];
+  | readonly [name: string, description: string]
+  | readonly [name: string, description: string, config: OptionConfig];
 
 export type Module = {
   command?: string;
   describe?: string;
-  options?: OptionSpec[];
+  options?: readonly OptionSpec[];
   action?: (...args: unknown[]) => unknown;
 };
 

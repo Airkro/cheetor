@@ -6,6 +6,7 @@ import { importFrom, importFromSafe } from '../src/lib.mts';
 import type {
   Cli,
   Module,
+  OptionConfig,
   OptionSpec,
   Parsed,
   Pkg,
@@ -1172,7 +1173,14 @@ describe('integration via node child process', () => {
 describe('public authoring types', () => {
   it('are importable and usable by consumers', () => {
     const pkg: Pkg = { name: 'cli', version: '1.0.0' };
+    const optionConfig: OptionConfig = { default: 'basic' };
     const verbose: OptionSpec = ['-v, --verbose', 'Verbose output'];
+    const readonlyModule = {
+      command: 'build <target>',
+      describe: 'Build a target',
+      options: [verbose, ['--level <level>', 'Level', optionConfig]] as const,
+      action: () => {},
+    } satisfies Module;
     const commandModule: Module = {
       command: 'build <target>',
       describe: 'Build a target',
@@ -1188,12 +1196,15 @@ describe('public authoring types', () => {
       return [parsedResult, textResult, asyncResult];
     };
 
-    const cheetor = new Cheetor(pkg).command(commandModule);
+    const cheetor = new Cheetor(pkg)
+      .command(commandModule)
+      .command(readonlyModule);
 
     expect(cheetor).toBeInstanceOf(Cheetor);
     expect(configureCli).toBeTypeOf('function');
     expect(setupTypes).toBeTypeOf('function');
     expect(parsed.name).toBe('build');
+    expect(optionConfig.default).toBe('basic');
   });
 });
 
