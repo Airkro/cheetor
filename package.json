@@ -39,10 +39,11 @@
     "build": "tsc -p tsconfig.build.json",
     "fmt:prettier": "prettier -w .",
     "lint:eslint": "eslint . --quiet --fix --concurrency=auto",
+    "lint:package": "publint && attw --pack . --profile esm-only",
     "lint:staged": "nice-move lint staged",
     "lint:type": "tsc -p tsconfig.json",
     "prepare": "nice-move git hooks && tsc -p tsconfig.build.json",
-    "prepublishOnly": "pnpm run lint:eslint && pnpm run lint:type && pnpm test && pnpm build",
+    "prepublishOnly": "pnpm run lint:eslint && pnpm run lint:type && pnpm test && pnpm build && pnpm run lint:package",
     "snapshot": "vitest run -u",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage"
@@ -51,6 +52,7 @@
     "commander": "^15.0.0"
   },
   "devDependencies": {
+    "@arethetypeswrong/cli": "^0.18.6",
     "@bring-it/npm": "^0.9.6",
     "@nice-move/all-in-base": "^0.9.1",
     "@types/node": "^26.4.1",
@@ -58,6 +60,7 @@
     "eslint": "^10.10.0",
     "garou": "^0.9.22",
     "prettier": "~3.9.6",
+    "publint": "^0.3.25",
     "typescript": "~6.0.3",
     "vitest": "^5.0.0"
   },
