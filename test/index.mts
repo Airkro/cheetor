@@ -757,6 +757,18 @@ describe('Cheetor methods', () => {
     expect(ping.outputHelpCalls).toBe(0);
   });
 
+  it('rejects registration and config changes after setup', async () => {
+    const { c } = makeCheetor({ name: 'test' });
+    await c.setup();
+    const message = 'setup() has already been called';
+    expect(() => c.config((cli) => cli)).toThrow(message);
+    expect(() => c.command('late')).toThrow(message);
+    expect(() => c.commandFrom('./command.mjs')).toThrow(message);
+    expect(() => c.commandSafe('./command.mjs')).toThrow(message);
+    expect(() => c.commandSmart(() => undefined)).toThrow(message);
+    expect(() => c.website('https://site.com')).toThrow(message);
+  });
+
   it('setup is idempotent across repeated calls', async () => {
     const { c, cli } = makeCheetor({
       name: 'test',

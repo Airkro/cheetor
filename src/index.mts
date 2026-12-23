@@ -408,6 +408,8 @@ export class Cheetor {
 
   private parsed?: Promise<Parsed>;
 
+  private started = false;
+
   homepage: string | undefined;
 
   repository: string;
@@ -503,7 +505,16 @@ export class Cheetor {
     return toParsed(cli, this.sink.command);
   }
 
+  private ensureConfigurable(): void {
+    if (this.started) {
+      throw new TypeError(
+        'cheetor: setup() has already been called; register commands and call config() before setup()',
+      );
+    }
+  }
+
   config(func: (cli: Cli) => Cli): this {
+    this.ensureConfigurable();
     assertFunction(func, 'config callback');
     this.cli = this.cli.then(func);
 
@@ -522,6 +533,8 @@ export class Cheetor {
     builder?: (node: SubcommandBuilder) => void,
     ...legacy: unknown[]
   ): this {
+    this.ensureConfigurable();
+
     if (legacy.length > 0) {
       throw new TypeError(
         'cheetor: yargs-style command(name, description, builder, handler) arguments are not supported; use command(name, description, (node) => { node.option(...).action(...) })',
@@ -560,6 +573,7 @@ export class Cheetor {
   }
 
   commandFrom(path: string): this {
+    this.ensureConfigurable();
     assertString(path, 'command path');
 
     this.pending.push(() =>
@@ -572,6 +586,7 @@ export class Cheetor {
   }
 
   commandSafe(path: string): this {
+    this.ensureConfigurable();
     assertString(path, 'command path');
 
     this.pending.push(async () => {
@@ -584,6 +599,7 @@ export class Cheetor {
   }
 
   commandSmart(func: () => Module | undefined): this {
+    this.ensureConfigurable();
     assertFunction(func, 'command factory');
 
     this.pending.push(() => toCommandBuilder(func()));
@@ -592,6 +608,7 @@ export class Cheetor {
   }
 
   website(site: string): this {
+    this.ensureConfigurable();
     assertString(site, 'website');
     this.site = site;
 
@@ -601,6 +618,7 @@ export class Cheetor {
   setup(): Promise<Parsed>;
   setup<T>(action: (parsed: Parsed) => T): Promise<Awaited<T>>;
   setup<T>(action?: (parsed: Parsed) => T): Promise<Awaited<T> | Parsed> {
+    this.started = true;
     this.parsed ??= this.cli.then((cli) =>
       this.prepare(cli, typeof action === 'function'),
     );
