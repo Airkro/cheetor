@@ -630,9 +630,34 @@ describe('Cheetor methods', () => {
 
   it('middleware throws migration guidance', () => {
     const { c } = makeCheetor({ name: 'test' });
+    expect(() => c.middleware('a')).toThrow(Error);
+    expect(() => c.middleware('a')).not.toThrow(TypeError);
     expect(() => c.middleware('a')).toThrow(
-      'Cheetor.middleware() was removed; use config((cli) => cli.hook("preAction", ...)) instead',
+      /^cheetor: Cheetor\.middleware\(\) was removed; use config\(\(cli\) => cli\.hook\("preAction", \.\.\.\)\) instead$/,
     );
+  });
+
+  it('throws TypeError with a cheetor prefix for validation errors', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    const runs = [
+      () => c.website(123 as never),
+      () => c.command('serve', 123 as never),
+      () => c.command('serve', 'Serve', 123 as never),
+      () =>
+        c.command('bad', 'Bad', (node) => node.option('verbose', 'Verbose')),
+      () => c.command({ command: ['a', 'b'] } as never),
+      () =>
+        c.command({
+          command: 'x',
+          options: [['-v', 'Verbose', { alias: 'x' }]],
+        } as never),
+      () => new Cheetor('../package.json' as never),
+    ];
+
+    for (const run of runs) {
+      expect(run).toThrow(TypeError);
+      expect(run).toThrow(/^cheetor: /);
+    }
   });
 
   it('each command declares only its own options (Commander-native)', async () => {
