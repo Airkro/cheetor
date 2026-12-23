@@ -125,4 +125,74 @@ describe('help rendering', () => {
       expect(output).toMatch(/-h, --help\s+Display this message/);
     }
   });
+
+  it('preserves a help option configured through config()', async () => {
+    const output = await captureHelp(
+      new Cheetor({ name: 'test' }).config((cli) =>
+        cli.helpOption('-H, --help', 'Custom help'),
+      ),
+      ['-H'],
+    );
+
+    expect(output).toMatch(/-H, --help\s+Custom help/);
+    expect(output).not.toMatch(/-h, --help/);
+  });
+
+  it('preserves disabled help configured through config()', async () => {
+    let output = '';
+    await withArgv(['node', 'test', '-h'], async () => {
+      await expect(
+        new Cheetor({ name: 'test' })
+          .config((cli) => {
+            cli.exitOverride();
+            cli.helpOption(false);
+            cli.configureOutput({
+              writeOut: (text) => {
+                output += text;
+              },
+              writeErr: (text) => {
+                output += text;
+              },
+            });
+            return cli;
+          })
+          .setup(),
+      ).rejects.toMatchObject({ code: 'commander.unknownOption' });
+    });
+
+    expect(output).not.toMatch(/-h, --help/);
+  });
+
+  it('preserves a custom help option on config-added commands', async () => {
+    let output = '';
+    await withArgv(['node', 'test', 'raw', '-H'], async () => {
+      await new Cheetor({ name: 'test' })
+        .config((cli) => {
+          cli.exitOverride();
+          cli.configureOutput({
+            writeOut: (text) => {
+              output += text;
+            },
+            writeErr: (text) => {
+              output += text;
+            },
+          });
+          cli
+            .command('raw')
+            .description('Raw command')
+            .helpOption('-H, --help', 'Raw help')
+            .action(() => {});
+          return cli;
+        })
+        .setup()
+        .catch((error: { code?: string }) => {
+          if (error.code !== 'commander.helpDisplayed') {
+            throw error;
+          }
+        });
+    });
+
+    expect(output).toMatch(/-H, --help\s+Raw help/);
+    expect(output).not.toMatch(/-h, --help/);
+  });
 });

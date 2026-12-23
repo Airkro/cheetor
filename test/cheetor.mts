@@ -1,6 +1,12 @@
+import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it, vi } from 'vitest';
 
-import { importFrom, importFromSafe } from '../src/lib.mts';
+import {
+  importFrom,
+  importFromSafe,
+  isMissingTargetError,
+} from '../src/lib.mts';
 import type { Module, SubcommandBuilder } from '../src/index.mts';
 import { Cheetor } from '../src/index.mts';
 
@@ -25,7 +31,6 @@ interface FakeCommand {
   options: FakeOption[];
   _aliasList: string[];
   actionCalls: unknown[];
-  parsedArgv: string[] | undefined;
   args: string[];
   name(value?: string): string | FakeCommand;
   description(text: string): FakeCommand;
@@ -42,6 +47,7 @@ interface FakeCommand {
   ): FakeCommand;
   action(fn: unknown): FakeCommand;
   alias(a: string): FakeCommand;
+  hook(event: string, listener: unknown): FakeCommand;
   optsWithGlobals(): Record<string, unknown>;
   parseAsync(argv: string[]): Promise<FakeCommand>;
 }
@@ -71,7 +77,6 @@ const h = vi.hoisted(() => {
       options: [],
       _aliasList: [],
       actionCalls: [],
-      parsedArgv: undefined,
       args: [],
       name(value?: string) {
         if (value === undefined) {
@@ -123,11 +128,13 @@ const h = vi.hoisted(() => {
         cmd._aliasList.push(a);
         return cmd;
       },
+      hook() {
+        return cmd;
+      },
       optsWithGlobals() {
         return {};
       },
-      parseAsync(argv: string[]) {
-        cmd.parsedArgv = argv;
+      parseAsync() {
         return Promise.resolve(cmd);
       },
     };
@@ -188,9 +195,25 @@ describe('lib', () => {
     expect(mod.command).toBe('test');
   });
 
+  it('importFrom with relative path and root without trailing slash', async () => {
+    const mod = await importFrom<{ command: string; describe: string }>(
+      './command.mjs',
+      new URL('./fixture', import.meta.url).href,
+    );
+    expect(mod.command).toBe('test');
+  });
+
   it('importFrom with bare path', async () => {
     const mod = await importFrom<typeof import('node:path')>('node:path');
     expect(typeof mod.join).toBe('function');
+  });
+
+  it('importFrom with absolute local path', async () => {
+    const filePath = fileURLToPath(
+      new URL('./fixture/command.mjs', import.meta.url),
+    );
+    const mod = await importFrom<{ command: string }>(filePath);
+    expect(mod.command).toBe('test');
   });
 
   it('importFromSafe success', async () => {
@@ -206,9 +229,92 @@ describe('lib', () => {
     expect(result).toBe(false);
   });
 
+  it('importFromSafe rethrows missing transitive imports', async () => {
+    await expect(
+      importFromSafe('./broken-import.mjs', FIXTURE),
+    ).rejects.toMatchObject({ code: 'ERR_MODULE_NOT_FOUND' });
+  });
+
   it('importFromSafe rethrows non-module errors', async () => {
     await expect(importFromSafe('./throws.mjs', FIXTURE)).rejects.toThrow(
       'boom',
+    );
+  });
+
+  it('isMissingTargetError only matches the requested target', () => {
+    const target = new URL('./fixture/command.mjs', import.meta.url).href;
+    const targetPath = fileURLToPath(target);
+    const missing = (
+      message: string,
+      url?: string,
+      code = 'ERR_MODULE_NOT_FOUND',
+    ) => {
+      const error = new Error(message);
+      Object.assign(error, { code });
+
+      if (url !== undefined) {
+        Object.assign(error, { url });
+      }
+
+      return error;
+    };
+
+    expect(isMissingTargetError(null, target)).toBe(false);
+    expect(isMissingTargetError(new Error('plain'), target)).toBe(false);
+    expect(
+      isMissingTargetError(missing('other', target, 'ERR_OTHER'), target),
+    ).toBe(false);
+    expect(isMissingTargetError(missing('target', target), target)).toBe(true);
+    expect(
+      isMissingTargetError(
+        missing('dependency', 'file:///dependency.mjs'),
+        target,
+      ),
+    ).toBe(false);
+    expect(
+      isMissingTargetError(
+        missing(`Cannot find module '${target}' imported from x`),
+        target,
+      ),
+    ).toBe(true);
+    expect(
+      isMissingTargetError(
+        missing(`Cannot find module '${targetPath}' imported from x`),
+        target,
+      ),
+    ).toBe(true);
+    expect(
+      isMissingTargetError(
+        missing("Cannot find module 'other' imported from x"),
+        target,
+      ),
+    ).toBe(false);
+    expect(
+      isMissingTargetError(
+        missing("Cannot find package 'pkg' imported from x"),
+        'pkg',
+      ),
+    ).toBe(true);
+    expect(
+      isMissingTargetError(
+        missing("Cannot find module 'pkg' imported from x"),
+        'pkg',
+      ),
+    ).toBe(true);
+    expect(
+      isMissingTargetError(
+        missing("Cannot find module 'pkg' imported from x"),
+        'other',
+      ),
+    ).toBe(false);
+    expect(
+      isMissingTargetError(
+        missing("Cannot find module 'x' imported from y"),
+        'file:///%',
+      ),
+    ).toBe(false);
+    expect(isMissingTargetError(missing('no quoted module'), target)).toBe(
+      false,
     );
   });
 });
@@ -324,27 +430,64 @@ describe('Cheetor constructor', () => {
       'parsed package.json object',
     );
   });
+
+  it('rejects non-plain package objects', () => {
+    for (const invalid of [null, 123, [], new Date(), () => {}]) {
+      expect(() => new Cheetor(invalid as never)).toThrow(TypeError);
+      expect(() => new Cheetor(invalid as never)).toThrow(
+        'cheetor: Cheetor constructor expects a parsed package.json object, not a path',
+      );
+    }
+
+    const nullPrototype = Object.assign(Object.create(null) as object, {
+      name: 'null-proto',
+    });
+    const { cli } = makeCheetor(nullPrototype as never);
+    expect(cli.name()).toBe('null-proto');
+  });
+
+  it('rejects malformed package metadata with cheetor errors', () => {
+    const cases: Array<[unknown, string]> = [
+      [{ name: 123 }, 'package name must be a string'],
+      [{ version: 123 }, 'package version must be a string'],
+      [{ homepage: 123 }, 'package homepage must be a string'],
+      [{ repository: 123 }, 'package repository must be a string or an object'],
+      [
+        { repository: null },
+        'package repository must be a string or an object',
+      ],
+      [{ repository: [] }, 'package repository must be a string or an object'],
+      [{ repository: { url: 123 } }, 'package repository url must be a string'],
+      [{ bin: 123 }, 'package bin must be a string or an object'],
+      [{ bin: null }, 'package bin must be a string or an object'],
+      [{ bin: [] }, 'package bin must be a string or an object'],
+      [{ bin: ' '.repeat(3) }, 'package bin must not be empty'],
+      [
+        { bin: ' cli.js ' },
+        'package bin must not have leading or trailing whitespace',
+      ],
+      [{ bin: {} }, 'package bin must define at least one executable'],
+      [{ bin: { ' ': 'cli.js' } }, 'package bin names must not be empty'],
+      [
+        { bin: { 'my cli': 'cli.js' } },
+        'package bin names must not contain whitespace',
+      ],
+      [{ bin: { cli: 123 } }, 'package bin values must be strings'],
+      [{ bin: { cli: ' '.repeat(3) } }, 'package bin values must not be empty'],
+      [
+        { bin: { cli: ' cli.js ' } },
+        'package bin values must not have leading or trailing whitespace',
+      ],
+    ];
+
+    for (const [pkg, message] of cases) {
+      expect(() => new Cheetor(pkg as never)).toThrow(TypeError);
+      expect(() => new Cheetor(pkg as never)).toThrow(`cheetor: ${message}`);
+    }
+  });
 });
 
 describe('Cheetor methods', () => {
-  it('config calls the function with the cli', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    const originalArgv = process.argv;
-    process.argv = ['node', 'cheetor', 'serve', '--fast'];
-    let receivedName = '';
-    c.config((entry) => {
-      receivedName = entry.name() as string;
-      return entry;
-    });
-    try {
-      await c.setup();
-    } finally {
-      process.argv = originalArgv;
-    }
-    expect(receivedName).toBe('test');
-    expect(cli.parsedArgv).toEqual(['node', 'cheetor', 'serve', '--fast']);
-  });
-
   it('command registers with string name and description', async () => {
     const { c, cli } = makeCheetor({ name: 'test' });
     c.command('static', 'description');
@@ -409,10 +552,11 @@ describe('Cheetor methods', () => {
     expect(command(findChild(cli, 'nondesc')).descriptionText).toBe('');
   });
 
-  it('command ignores module without command field', async () => {
+  it('command requires inline modules to define a command', () => {
     const { c, cli } = makeCheetor({ name: 'test' });
-    c.command({ describe: 'no command here' });
-    await c.setup();
+    expect(() => c.command({ describe: 'no command here' } as never)).toThrow(
+      'command module must define a string "command"',
+    );
     expect(cli.commands.length).toBe(0);
   });
 
@@ -421,6 +565,46 @@ describe('Cheetor methods', () => {
     c.command('dup', 'First');
     c.command('dup', 'Second');
     await expect(c.setup()).rejects.toThrow('duplicate command "dup"');
+  });
+
+  it('rejects conflicting top-level command aliases', async () => {
+    const cases: Array<[(cheetor: Cheetor) => unknown, string]> = [
+      [
+        (cheetor) => {
+          cheetor.command('first', 'First');
+          cheetor.command('second', 'Second', (second) => {
+            second.alias('first');
+          });
+        },
+        'command alias "first" conflicts with command "first"',
+      ],
+      [
+        (cheetor) => {
+          cheetor.command('first', 'First', (first) => {
+            first.alias('second');
+          });
+          cheetor.command('second', 'Second');
+        },
+        'command "second" conflicts with an alias of "first"',
+      ],
+      [
+        (cheetor) => {
+          cheetor.command('first', 'First', (first) => {
+            first.alias('go');
+          });
+          cheetor.command('second', 'Second', (second) => {
+            second.alias('go');
+          });
+        },
+        'duplicate command alias "go"',
+      ],
+    ];
+
+    for (const [build, message] of cases) {
+      const { c } = makeCheetor({ name: 'test' });
+      build(c);
+      await expect(c.setup()).rejects.toThrow(message);
+    }
   });
 
   it('rejects duplicate nested command names', () => {
@@ -434,7 +618,14 @@ describe('Cheetor methods', () => {
   });
 
   it('command rejects invalid targets', () => {
-    for (const invalid of [null, 123, false, undefined]) {
+    for (const invalid of [
+      null,
+      123,
+      false,
+      undefined,
+      [],
+      Object.assign(() => {}, { command: 'fn' }),
+    ]) {
       const { c } = makeCheetor({ name: 'test' });
       expect(() => c.command(invalid as never)).toThrow(
         'command() expects a command name string or a module object',
@@ -449,6 +640,15 @@ describe('Cheetor methods', () => {
     );
     expect(() => c.command('serve', 'Serve', 123 as never)).toThrow(
       'command builder must be a function',
+    );
+    expect(() => c.command(' '.repeat(3))).toThrow(
+      'command name must not be empty',
+    );
+    expect(() => c.command('-serve')).toThrow(
+      'command name must not start with "-"',
+    );
+    expect(() => c.command('  -serve')).toThrow(
+      'command name must not start with "-"',
     );
   });
 
@@ -484,6 +684,8 @@ describe('Cheetor methods', () => {
 
   it('command rejects invalid module fields', () => {
     const cases: Array<[unknown, string]> = [
+      [{ command: '  ' }, 'command name must not be empty'],
+      [{ command: '-x' }, 'command name must not start with "-"'],
       [{ command: 'x', describe: 123 }, 'command description must be a string'],
       [{ command: 'x', options: 'bad' }, 'module "options" must be an array'],
       [
@@ -511,6 +713,14 @@ describe('Cheetor methods', () => {
         { command: 'x', handler: () => {} },
         'yargs-style module fields "builder"/"handler" are not supported',
       ],
+      [
+        { command: 'x', descript: 'Typo field' },
+        'unsupported module field(s): descript',
+      ],
+      [
+        { command: 'x', default: { command: 'y' } },
+        'unsupported module field(s): default',
+      ],
     ];
     for (const [moduleValue, message] of cases) {
       const { c } = makeCheetor({ name: 'test' });
@@ -518,22 +728,14 @@ describe('Cheetor methods', () => {
     }
   });
 
-  it('command accepts a function module', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    const moduleValue = Object.assign(() => {}, {
-      command: 'fn',
-      describe: 'Function module',
-    });
-    c.command(moduleValue as never);
-    await c.setup();
-    expect(command(findChild(cli, 'fn')).descriptionText).toBe(
-      'Function module',
-    );
-  });
-
   it('command rejects invalid builder calls', () => {
     const cases: Array<[(node: SubcommandBuilder) => unknown, string]> = [
       [(node) => node.command(123 as never), 'command name must be a string'],
+      [(node) => node.command(' '.repeat(3)), 'command name must not be empty'],
+      [
+        (node) => node.command('-child'),
+        'command name must not start with "-"',
+      ],
       [
         (node) => node.command('x', 123 as never),
         'command description must be a string',
@@ -571,6 +773,13 @@ describe('Cheetor methods', () => {
         'command action must be a function',
       ],
       [(node) => node.alias(123 as never), 'command alias must be a string'],
+      [(node) => node.alias(' '.repeat(3)), 'command alias must not be empty'],
+      [
+        (node) => node.alias('a b'),
+        'command alias must not contain whitespace',
+      ],
+      [(node) => node.alias('-a'), 'command alias must not start with "-"'],
+      [(node) => node.alias('--help'), 'command alias must not start with "-"'],
       [
         (node) => node.description(123 as never),
         'command description must be a string',
@@ -584,6 +793,157 @@ describe('Cheetor methods', () => {
         }),
       ).toThrow(message);
     }
+  });
+
+  it('rejects reserved built-in option flags', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    expect(() =>
+      c.command('run', 'Run', (node) => node.option('-h, --help', 'Help')),
+    ).toThrow('option flag "-h" is reserved');
+    expect(() =>
+      c.command({
+        command: 'mod',
+        options: [['-h', 'Help']],
+      }),
+    ).toThrow('option flag "-h" is reserved');
+
+    const { c: versioned } = makeCheetor({
+      name: 'test',
+      version: '1.0.0',
+    });
+    expect(() =>
+      versioned.command('run', 'Run', (node) =>
+        node.option('-v, --version', 'Version'),
+      ),
+    ).toThrow('option flag "-v" is reserved');
+    expect(() =>
+      versioned.command('run', 'Run', (node) =>
+        node.option('--version', 'Version'),
+      ),
+    ).toThrow('option flag "--version" is reserved');
+
+    const { c: unversioned } = makeCheetor({ name: 'test' });
+    expect(() =>
+      unversioned.command('run', 'Run', (node) =>
+        node.option('-v, --verbose', 'Verbose'),
+      ),
+    ).not.toThrow();
+  });
+
+  it('rejects malformed and duplicate option flags', () => {
+    const cases: Array<[(node: SubcommandBuilder) => unknown, string]> = [
+      [
+        (node) => node.option('--', 'Bad'),
+        'option name must be a flag starting with "-"',
+      ],
+      [
+        (node) => {
+          node.option('-f, --force', 'Force');
+          node.option('--force', 'Force again');
+        },
+        'duplicate option flag "--force"',
+      ],
+      [
+        (node) => node.option('-f, -f', 'Force twice'),
+        'duplicate option flag "-f"',
+      ],
+      [
+        (node) => {
+          node.option('-f', 'Force');
+          node.option('-f', 'Force again');
+        },
+        'duplicate option flag "-f"',
+      ],
+    ];
+
+    for (const [invoke, message] of cases) {
+      const { c } = makeCheetor({ name: 'test' });
+      expect(() =>
+        c.command('wrap', 'w', (node) => {
+          invoke(node);
+        }),
+      ).toThrow(message);
+    }
+  });
+
+  it('rejects conflicting command aliases', () => {
+    const cases: Array<[(parent: SubcommandBuilder) => unknown, string]> = [
+      [
+        (parent) => {
+          parent.command('child', 'Child', (child) => {
+            child.alias('child');
+          });
+        },
+        'command alias "child" must differ from the command name',
+      ],
+      [
+        (parent) => {
+          parent.command('child', 'Child', (child) => {
+            child.alias('go');
+            child.alias('go');
+          });
+        },
+        'duplicate command alias "go"',
+      ],
+      [
+        (parent) => {
+          parent.command('first', 'First', (first) => {
+            first.alias('second');
+          });
+          parent.command('second', 'Second');
+        },
+        'command "second" conflicts with an alias of "first"',
+      ],
+      [
+        (parent) => {
+          parent.command('first', 'First');
+          parent.command('second', 'Second', (second) => {
+            second.alias('first');
+          });
+        },
+        'command alias "first" conflicts with command "first"',
+      ],
+      [
+        (parent) => {
+          parent.command('first', 'First', (first) => {
+            first.alias('go');
+          });
+          parent.command('second', 'Second', (second) => {
+            second.alias('go');
+          });
+        },
+        'duplicate command alias "go"',
+      ],
+    ];
+
+    for (const [invoke, message] of cases) {
+      const { c } = makeCheetor({ name: 'test' });
+      expect(() =>
+        c.command('wrap', 'w', (parent) => {
+          invoke(parent);
+        }),
+      ).toThrow(message);
+    }
+  });
+
+  it('accepts distinct command aliases', async () => {
+    const { c, cli } = makeCheetor({ name: 'test' });
+    c.command('top', 'Top', (node) => {
+      node.alias('t');
+    });
+    c.command('parent', 'Parent', (parent) => {
+      parent.command('a', 'A', (node) => {
+        node.alias('x');
+      });
+      parent.command('b', 'B', (node) => {
+        node.alias('y');
+      });
+    });
+    await c.setup();
+    expect(command(findChild(cli, 'top'))._aliasList).toEqual(['t']);
+    const parent = command(findChild(cli, 'parent'));
+    expect(command(findChild(parent, 'a'))._aliasList).toEqual(['x']);
+    expect(command(findChild(parent, 'b'))._aliasList).toEqual(['y']);
   });
 
   it('command option accepts a config without a default', async () => {
@@ -608,20 +968,146 @@ describe('Cheetor methods', () => {
     expect(() => c.commandSafe(123 as never)).toThrow(
       'command path must be a string',
     );
+    expect(() => c.commandFrom('')).toThrow('command path must not be empty');
+    expect(() => c.commandSafe(' '.repeat(3))).toThrow(
+      'command path must not be empty',
+    );
     expect(() => c.website(123 as never)).toThrow('website must be a string');
     expect(() => c.config(123 as never)).toThrow(
       'config callback must be a function',
     );
   });
 
+  it('rejects an invalid setup action before starting', async () => {
+    const { c } = makeCheetor({ name: 'test' });
+    expect(() => c.setup(123 as never)).toThrow(TypeError);
+    expect(() => c.setup(123 as never)).toThrow(
+      'cheetor: setup action must be a function',
+    );
+    expect(() => c.setup(null as never)).toThrow(
+      'cheetor: setup action must be a function',
+    );
+    expect(() => c.setup([] as never)).toThrow(
+      'cheetor: setup action must be a function',
+    );
+    await expect(c.setup()).resolves.toEqual({
+      name: 'test',
+      args: [],
+      options: {},
+    });
+  });
+
+  it('validates setup options before starting', async () => {
+    const { c } = makeCheetor({ name: 'test' });
+    const cases: Array<[() => unknown, string]> = [
+      [
+        () => c.setup({ argv: 'node' } as never),
+        'setup argv must be an array of strings',
+      ],
+      [
+        () => c.setup({ argv: ['node', 1] } as never),
+        'setup argv must be an array of strings',
+      ],
+      [
+        () => c.setup({ argv: 123 } as never),
+        'setup argv must be an array of strings',
+      ],
+      [
+        () => c.setup({ argv: [] } as never),
+        'setup argv must contain at least two entries (node and script)',
+      ],
+      [
+        () => c.setup({ argv: ['node'] } as never),
+        'setup argv must contain at least two entries (node and script)',
+      ],
+      [
+        () => c.setup({ extra: true } as never),
+        'unsupported setup option(s): extra',
+      ],
+      [
+        () => c.setup(() => 'ok', null as never),
+        'setup options must be an object',
+      ],
+      [
+        () => c.setup(() => 'ok', [] as never),
+        'setup options must be an object',
+      ],
+      [
+        () => c.setup(() => 'ok', 'node' as never),
+        'setup options must be an object',
+      ],
+      [
+        () => (c.setup as (...args: unknown[]) => unknown)({}, {}),
+        'setup options must be provided once',
+      ],
+      [
+        () => c.setup(() => 'ok', { argv: [1] } as never),
+        'setup argv must be an array of strings',
+      ],
+    ];
+
+    for (const [run, message] of cases) {
+      expect(run).toThrow(TypeError);
+      expect(run).toThrow(`cheetor: ${message}`);
+    }
+
+    await expect(c.setup({ argv: ['node', 'test'] })).resolves.toEqual({
+      name: 'test',
+      args: [],
+      options: {},
+    });
+
+    const { c: defaults } = makeCheetor({ name: 'test' });
+    await expect(defaults.setup({})).resolves.toEqual({
+      name: 'test',
+      args: [],
+      options: {},
+    });
+  });
+
+  it('rejects a config callback without a Commander return value', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    expect(() => c.config(() => undefined as never)).toThrow(TypeError);
+    expect(() => c.config(() => undefined as never)).toThrow(
+      'cheetor: config callback must return the Commander instance',
+    );
+  });
+
+  it('surfaces config callback errors immediately', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    expect(() =>
+      c.config(() => {
+        throw new Error('boom');
+      }),
+    ).toThrow('boom');
+  });
+
   it('commandSmart rejects an invalid module returned by the factory', async () => {
-    for (const invalid of [null, 123]) {
+    for (const invalid of [
+      null,
+      123,
+      [],
+      Object.assign(() => {}, { command: 'fn' }),
+    ]) {
       const { c } = makeCheetor({ name: 'test' });
       c.commandSmart(() => invalid as never);
       await expect(c.setup()).rejects.toThrow(
         'command() expects a command name string or a module object',
       );
     }
+  });
+
+  it('wraps commandSmart validation errors with context and cause', async () => {
+    const { c } = makeCheetor({ name: 'test' });
+    c.commandSmart(() => ({ describe: 'missing command' }) as never);
+    const error = await c.setup().catch((error_: unknown) => error_);
+
+    expect(error).toBeInstanceOf(TypeError);
+    expect(error).toHaveProperty(
+      'message',
+      'cheetor: commandSmart() module is invalid: command module must define a string "command"',
+    );
+    expect(error).toHaveProperty('cause', expect.any(TypeError));
   });
 
   it('command rejects yargs-style extra arguments', () => {
@@ -668,115 +1154,23 @@ describe('Cheetor methods', () => {
     }
   });
 
-  it('commandFrom imports a module and registers a command', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
-    c.commandFrom('./command.mjs');
-    await c.setup();
-    const test = command(findChild(cli, 'test'));
-    expect(test._name).toBe('test');
-    expect(test.descriptionText).toBe('command test');
-    expect(optionFlags(test)).toEqual(['-f, --force', '--level <level>']);
-    expect(typeof test.actionCalls[0]).toBe('function');
-  });
+  it('rejects relative command loaders when root is not a directory URL', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    const expected = /^cheetor: root must be a directory URL/;
 
-  it('commandSafe registers module command when present', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
-    c.commandSafe('./command.mjs');
-    await c.setup();
-    expect(command(findChild(cli, 'test'))._name).toBe('test');
-  });
+    for (const run of [
+      () => c.commandFrom('./command.mjs'),
+      () => c.commandSafe('./command.mjs'),
+    ]) {
+      expect(run).toThrow(TypeError);
+      expect(run).toThrow(expected);
+    }
 
-  it('commandFrom handles module without description', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
-    c.commandFrom('./deep/nondesc.mjs');
-    await c.setup();
-    expect(command(findChild(cli, 'nondesc')).descriptionText).toBe('');
-  });
+    const invalidRoot = new Cheetor({ name: 'test' }, 'not a directory');
+    expect(() => invalidRoot.commandFrom('./command.mjs')).toThrow(expected);
 
-  it('commandSafe keeps cli when module has no command', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
-    c.commandSafe('./nocommand.mjs');
-    await c.setup();
-    expect(cli.commands.length).toBe(0);
-  });
-
-  it('commandSafe handles module without description', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
-    c.commandSafe('./deep/nondesc.mjs');
-    await c.setup();
-    expect(command(findChild(cli, 'nondesc')).descriptionText).toBe('');
-  });
-
-  it('commandSafe keeps cli when module is missing', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
-    c.commandSafe('./__missing__.mjs');
-    await c.setup();
-    expect(cli.commands.length).toBe(0);
-  });
-
-  it('commandSafe rethrows real errors', async () => {
-    const { c } = makeCheetor({ name: 'test' }, FIXTURE);
-    c.commandSafe('./throws.mjs');
-    await expect(c.setup()).rejects.toThrow('boom');
-  });
-
-  it('commandSmart registers command when module has one', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    c.commandSmart(() => ({ command: 'smart', describe: 'command smart' }));
-    await c.setup();
-    expect(command(findChild(cli, 'smart')).descriptionText).toBe(
-      'command smart',
-    );
-  });
-
-  it('commandSmart handles module without description', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    c.commandSmart(() => ({ command: 'nondesc' }));
-    await c.setup();
-    expect(command(findChild(cli, 'nondesc')).descriptionText).toBe('');
-  });
-
-  it('commandSmart registers module options and action', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    const action = vi.fn();
-    c.commandSmart(() => ({
-      command: 'smart',
-      describe: 'command smart',
-      options: [['-f, --force', 'Force mode']],
-      action,
-    }));
-    await c.setup();
-    const smart = command(findChild(cli, 'smart'));
-    expect(optionFlags(smart)).toEqual(['-f, --force']);
-    expect(typeof smart.actionCalls[0]).toBe('function');
-  });
-
-  it('commandSmart ignores module without command field', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    c.commandSmart(() => ({ describe: 'no command here' }));
-    await c.setup();
-    expect(cli.commands.length).toBe(0);
-  });
-
-  it('commandSmart keeps cli when func returns nothing', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' });
-    c.commandSmart(() => undefined);
-    await c.setup();
-    expect(cli.commands.length).toBe(0);
-  });
-
-  it('loads module commands in parallel while preserving registration order', async () => {
-    const { c, cli } = makeCheetor({ name: 'test' }, FIXTURE);
-    c.commandFrom('./parallel-a.mjs').commandFrom('./parallel-b.mjs');
-    await c.setup();
-    const a = (await import(
-      new URL('./fixture/parallel-a.mjs', import.meta.url).href
-    )) as { timing: { startedAt: number; finishedAt: number } };
-    const b = (await import(
-      new URL('./fixture/parallel-b.mjs', import.meta.url).href
-    )) as { timing: { startedAt: number; finishedAt: number } };
-    expect(b.timing.startedAt).toBeLessThan(a.timing.finishedAt);
-    expect(cli.commands.map((entry) => entry._name)).toEqual(['alpha', 'beta']);
+    const remoteRoot = new Cheetor({ name: 'test' }, 'https://example.com/');
+    expect(() => remoteRoot.commandFrom('./command.mjs')).toThrow(expected);
   });
 
   it('rejects registration and config changes after setup', async () => {
@@ -823,6 +1217,74 @@ describe('Cheetor methods', () => {
       seen.push('second');
     });
     expect(seen).toEqual(['first', 'second']);
+  });
+
+  it('rejects changing setup argv after parsing starts', async () => {
+    const { c } = makeCheetor({ name: 'test' });
+    const first = await c.setup({ argv: ['node', 'test', 'a'] });
+    await expect(c.setup({ argv: ['node', 'test', 'a'] })).resolves.toEqual(
+      first,
+    );
+    expect(() => c.setup({ argv: ['node', 'test', 'b'] })).toThrow(
+      'cheetor: setup() has already been called; argv cannot be changed after the first setup() call',
+    );
+    expect(() => c.setup({ argv: ['node', 'test'] })).toThrow(
+      'cheetor: setup() has already been called; argv cannot be changed after the first setup() call',
+    );
+    await expect(c.setup()).resolves.toEqual(first);
+  });
+
+  it('recovers registration state after a pre-parse setup failure', async () => {
+    const { c, cli } = makeCheetor({ name: 'test' });
+    let attempts = 0;
+
+    c.commandSmart(() => {
+      attempts += 1;
+
+      if (attempts === 1) {
+        throw new Error('loader boom');
+      }
+
+      return { command: 'ready' };
+    });
+
+    await expect(c.setup({ argv: ['node', 'test', 'first'] })).rejects.toThrow(
+      'loader boom',
+    );
+    expect(() => c.command('extra')).not.toThrow();
+    await expect(
+      c.setup({ argv: ['node', 'test', 'second'] }),
+    ).resolves.toEqual({
+      name: 'test',
+      args: [],
+      options: {},
+    });
+    expect(attempts).toBe(2);
+    expect(cli.commands.map((entry) => entry._name)).toEqual([
+      'ready',
+      'extra',
+    ]);
+  });
+
+  it('keeps parse-time setup failures cached and locked', async () => {
+    const { c, cli } = makeCheetor({ name: 'test' });
+    cli.parseAsync = () => Promise.reject(new Error('parse boom'));
+
+    await expect(c.setup()).rejects.toThrow('parse boom');
+    await expect(c.setup()).rejects.toThrow('parse boom');
+    expect(() => c.command('late')).toThrow('setup() has already been called');
+  });
+
+  it('keeps build-time setup failures cached and locked', async () => {
+    const { c, cli } = makeCheetor({ name: 'test' });
+    c.command('ready');
+    cli.command = () => {
+      throw new Error('build boom');
+    };
+
+    await expect(c.setup()).rejects.toThrow('build boom');
+    await expect(c.setup()).rejects.toThrow('build boom');
+    expect(() => c.command('late')).toThrow('setup() has already been called');
   });
 
   it('website stores site', async () => {

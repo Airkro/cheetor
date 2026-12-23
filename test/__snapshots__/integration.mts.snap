@@ -64,9 +64,9 @@ exports[`integration via node child process > explicit flags override ancestor d
 
 exports[`integration via node child process > fail 1`] = `
 [
-  "789",
-  "456",
-  "456",
+  "cheetor: commandSmart() factory failed: 789",
+  "cheetor: command module "./error.js" failed to load: 456",
+  "cheetor: command module "./error.js" failed to load: 456",
 ]
 `;
 

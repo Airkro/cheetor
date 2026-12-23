@@ -25,7 +25,10 @@
   "types": "dist/index.d.mts",
   "main": "dist/index.mjs",
   "exports": {
-    ".": "./dist/index.mjs"
+    ".": {
+      "import": "./dist/index.mjs",
+      "types": "./dist/index.d.mts"
+    }
   },
   "files": [
     "dist"

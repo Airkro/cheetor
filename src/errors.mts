@@ -1,8 +1,13 @@
 export function cheetorError(
   message: string,
   ErrorType: ErrorConstructor = TypeError,
+  cause?: unknown,
 ): Error {
-  return new ErrorType(`cheetor: ${message}`);
+  if (cause === undefined) {
+    return new ErrorType(`cheetor: ${message}`);
+  }
+
+  return new ErrorType(`cheetor: ${message}`, { cause });
 }
 
 export function assertString(

@@ -22,7 +22,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const pkgData = JSON.parse(
   await readFile(new URL('../package.json', import.meta.url), 'utf8'),
 ) as {
-  exports: Record<string, string>;
+  exports: Record<string, string | { types?: string; import?: string }>;
   main: string;
   types: string;
   sideEffects: boolean;
@@ -30,8 +30,6 @@ const pkgData = JSON.parse(
 
 const smokeSource = [
   "import { Cheetor } from 'cheetor';",
-  '',
-  "process.argv = ['node', 'smoke', 'ping', '--text', 'pong'];",
   '',
   'const parsed = await new Cheetor(',
   "  { name: 'smoke', version: '1.0.0' },",
@@ -42,15 +40,53 @@ const smokeSource = [
   '      console.log(`action:${options.text}`);',
   '    });',
   '  })',
-  '  .setup();',
+  "  .setup({ argv: ['node', 'smoke', 'ping', '--text', 'pong'] });",
   '',
   "console.log(`parsed:${parsed.name}:${parsed.args.join(',')}`);",
   '',
 ].join('\n');
 
+const typeSmokeSource = [
+  "import { Cheetor } from 'cheetor';",
+  'import type {',
+  '  Action,',
+  '  Cli,',
+  '  Module,',
+  '  Parsed,',
+  '  Pkg,',
+  '  SetupOptions,',
+  '  SubcommandBuilder,',
+  "} from 'cheetor';",
+  '',
+  "const pkg: Pkg = { name: 'type-smoke' };",
+  'const configure = (cli: Cli): Cli => cli;',
+  'const action: Action = (value: string, options: { text?: string }) =>',
+  '  `${value}:${options.text}`;',
+  "const moduleCommand: Module = { command: 'ping <value>', action };",
+  'const configureBuilder = (builder: SubcommandBuilder) => {',
+  '  builder.action(action);',
+  '};',
+  "const setupOptions: SetupOptions = { argv: ['node', 'type-smoke', 'ping', 'hi'] };",
+  'const parsed: Promise<Parsed> = new Cheetor(pkg)',
+  '  .config(configure)',
+  '  .command(moduleCommand)',
+  "  .command('pong', 'Pong', configureBuilder)",
+  '  .setup(setupOptions);',
+  'const handled: Promise<string> = new Cheetor(pkg)',
+  '  .config(configure)',
+  '  .command(moduleCommand)',
+  '  .setup((value) => value.name, setupOptions);',
+  'void parsed;',
+  'void handled;',
+  '',
+].join('\n');
+
 describe('package entry points', () => {
   it('maps the entry to a typed ESM build for resolvers', () => {
-    expect(pkgData.exports['.']).toBe('./dist/index.mjs');
+    expect(pkgData.exports['.']).toEqual({
+      types: './dist/index.d.mts',
+      import: './dist/index.mjs',
+    });
     expect(pkgData.main).toBe('dist/index.mjs');
     expect(pkgData.types).toBe('dist/index.d.mts');
     expect(pkgData.sideEffects).toBe(false);
@@ -73,12 +109,37 @@ describe('package entry points', () => {
         `npm pack --ignore-scripts --json --pack-destination "${work}"`,
         { cwd: root },
       );
-      const packed = JSON.parse(stdout) as Array<{ filename: string }>;
+      const packed = JSON.parse(stdout) as Array<{
+        filename: string;
+        files: Array<{ path: string }>;
+      }>;
       const filename = packed[0]?.filename;
 
       if (!filename) {
         throw new Error('npm pack returned no filename');
       }
+
+      expect(
+        packed[0]?.files
+          .map((file) => file.path)
+          .toSorted((a, b) => a.localeCompare(b)),
+      ).toEqual([
+        'dist/cheetor.d.mts',
+        'dist/cheetor.mjs',
+        'dist/command-builder.d.mts',
+        'dist/command-builder.mjs',
+        'dist/errors.d.mts',
+        'dist/errors.mjs',
+        'dist/index.d.mts',
+        'dist/index.mjs',
+        'dist/lib.d.mts',
+        'dist/lib.mjs',
+        'dist/metadata.d.mts',
+        'dist/metadata.mjs',
+        'LICENSE',
+        'package.json',
+        'README.md',
+      ]);
 
       await execFileAsync('tar', ['-xzf', filename, '-C', '.'], {
         cwd: work,
@@ -106,6 +167,27 @@ describe('package entry points', () => {
         'action:pong',
         'parsed:ping:',
       ]);
+
+      const typeSmokePath = join(packageDir, 'smoke.ts');
+      const tsconfigPath = join(packageDir, 'tsconfig.json');
+      await writeFile(typeSmokePath, typeSmokeSource);
+      await writeFile(
+        tsconfigPath,
+        JSON.stringify({
+          compilerOptions: {
+            strict: true,
+            module: 'NodeNext',
+            moduleResolution: 'NodeNext',
+            target: 'ES2022',
+            noEmit: true,
+            skipLibCheck: true,
+          },
+          include: ['smoke.ts'],
+        }),
+      );
+      await execFileAsync(process.execPath, [tsc, '-p', tsconfigPath], {
+        cwd: packageDir,
+      });
     } finally {
       await rm(work, { recursive: true, force: true });
     }

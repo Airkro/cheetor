@@ -31,7 +31,7 @@ function toStderrLines(text: string): string[] {
 
 async function execute(...args: string[]): Promise<RunResult> {
   try {
-    const { stdout, stderr } = await exec('node', args);
+    const { stdout, stderr } = await exec(process.execPath, args);
 
     return {
       code: 0,

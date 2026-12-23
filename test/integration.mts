@@ -34,6 +34,11 @@ describe('integration via node child process', () => {
     expect(stderr).toMatchSnapshot();
   });
 
+  it('commandSafe skips missing modules but rethrows broken imports', async () => {
+    const stdout = await Run('./test/fixture/safe-loaders.mjs');
+    expect(stdout).toEqual(['missing:skipped', 'broken:ERR_MODULE_NOT_FOUND']);
+  });
+
   it('command action with force option', async () => {
     const stdout = await Run(
       './test/fixture/command-action.mjs',

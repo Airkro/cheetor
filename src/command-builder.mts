@@ -14,16 +14,22 @@ export type OptionSpec =
   | readonly [name: string, description: string]
   | readonly [name: string, description: string, config: OptionConfig];
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+export type Action = (...args: any[]) => unknown;
+
 export type Module = {
-  command?: string;
+  command: string;
   describe?: string;
   options?: readonly OptionSpec[];
-  action?: (...args: unknown[]) => unknown;
+  action?: Action;
 };
 
+export type ModuleInput = Omit<Module, 'command'> & { command?: string };
+
 /**
-Shared cell threaded through `build` so the action wrapper can record which
-Commander `Command` actually handled the parse; `setup` reads it for `parsed`.
+Shared cell threaded through `build` so actions can read setup state; the
+`Command` that actually handled parsing is recorded by Commander's `preAction`
+hook and read by `setup` for `parsed`.
 */
 export type CommandSink = { command?: Command; hasSetupAction?: boolean };
 
@@ -40,7 +46,7 @@ export interface SubcommandBuilder {
     builder?: (node: SubcommandBuilder) => void,
   ): this;
   option(name: string, description: string, config?: OptionConfig): this;
-  action(fn: (...args: unknown[]) => unknown): this;
+  action(fn: Action): this;
   alias(name: string): this;
   description(text: string): this;
 }
@@ -63,6 +69,12 @@ function assertConfig(
       `unsupported option config key(s): ${unsupported.join(', ')}; only "default" is supported`,
     );
   }
+}
+
+function parseOptionFlags(name: string): string[] {
+  return name
+    .split(',')
+    .map((part) => part.trim().split(/[\s=]/, 1)[0] as string);
 }
 
 /*
@@ -91,10 +103,7 @@ every ancestor's (Commander's native option inheritance), which is what makes
 tree itself. Returning the handler result lets setup()'s parseAsync() await
 async actions before the process exits.
 */
-function callAction(
-  fn: (...args: unknown[]) => unknown,
-  args: unknown[],
-): void | Promise<void> {
+function callAction(fn: Action, args: unknown[]): void | Promise<void> {
   const command = args.at(-1) as Command;
   const positionals = args.slice(0, -2);
 
@@ -117,17 +126,36 @@ export class CommandBuilder implements SubcommandBuilder {
 
   private ownOptions: OptionSpec[] = [];
 
-  private actionFn?: (...args: unknown[]) => unknown;
+  private ownFlags = new Set<string>();
+
+  private actionFn?: Action;
 
   private aliases: string[] = [];
 
+  private parent?: CommandBuilder;
+
   private children = new Map<string, CommandBuilder>();
+
+  private readonly reservedFlags: ReadonlySet<string>;
 
   readonly token: string;
 
-  constructor(rawName: string, description?: string) {
-    this.rawName = rawName;
-    this.token = rawName.trim().split(/\s+/, 1)[0] as string;
+  constructor(
+    rawName: string,
+    description: string | undefined,
+    reservedFlags: ReadonlySet<string>,
+  ) {
+    this.rawName = rawName.trim();
+    this.reservedFlags = reservedFlags;
+    this.token = this.rawName.split(/\s+/, 1)[0] as string;
+
+    if (!this.token) {
+      throw cheetorError('command name must not be empty');
+    }
+
+    if (this.token.startsWith('-')) {
+      throw cheetorError('command name must not start with "-"');
+    }
 
     if (description) {
       this.ownDescription = description;
@@ -143,6 +171,15 @@ export class CommandBuilder implements SubcommandBuilder {
       throw cheetorError(`duplicate command "${child.token}"`);
     }
 
+    for (const sibling of this.children.values()) {
+      if (sibling.aliases.includes(child.token)) {
+        throw cheetorError(
+          `command "${child.token}" conflicts with an alias of "${sibling.token}"`,
+        );
+      }
+    }
+
+    child.parent = this;
     this.children.set(child.token, child);
   }
 
@@ -166,7 +203,7 @@ export class CommandBuilder implements SubcommandBuilder {
   }
 
   createChild(name: string, description?: string): CommandBuilder {
-    const child = new CommandBuilder(name, description);
+    const child = new CommandBuilder(name, description, this.reservedFlags);
 
     this.adopt(child);
 
@@ -175,9 +212,54 @@ export class CommandBuilder implements SubcommandBuilder {
 
   alias(name: string): this {
     assertString(name, 'command alias');
+
+    if (!name.trim()) {
+      throw cheetorError('command alias must not be empty');
+    }
+
+    if (/\s/.test(name)) {
+      throw cheetorError('command alias must not contain whitespace');
+    }
+
+    if (name.startsWith('-')) {
+      throw cheetorError('command alias must not start with "-"');
+    }
+
+    if (name === this.token) {
+      throw cheetorError(
+        `command alias "${name}" must differ from the command name`,
+      );
+    }
+
+    if (this.aliases.includes(name)) {
+      throw cheetorError(`duplicate command alias "${name}"`);
+    }
+
+    if (this.parent) {
+      const siblings = this.parent
+        .childList()
+        .filter((sibling) => sibling !== this);
+
+      for (const sibling of siblings) {
+        if (sibling.token === name) {
+          throw cheetorError(
+            `command alias "${name}" conflicts with command "${sibling.token}"`,
+          );
+        }
+
+        if (sibling.aliases.includes(name)) {
+          throw cheetorError(`duplicate command alias "${name}"`);
+        }
+      }
+    }
+
     this.aliases.push(name);
 
     return this;
+  }
+
+  aliasList(): string[] {
+    return [...this.aliases];
   }
 
   description(text: string): this {
@@ -191,11 +273,31 @@ export class CommandBuilder implements SubcommandBuilder {
     assertString(name, 'option name');
     assertString(description, 'option description');
 
-    if (!/^-\S/.test(name)) {
+    const flags = parseOptionFlags(name);
+
+    if (flags.some((flag) => !/^--?[^\s-]/.test(flag))) {
       throw cheetorError('option name must be a flag starting with "-"');
     }
 
+    const seenFlags = new Set<string>();
+
+    for (const flag of flags) {
+      if (this.reservedFlags.has(flag)) {
+        throw cheetorError(`option flag "${flag}" is reserved`);
+      }
+
+      if (seenFlags.has(flag) || this.ownFlags.has(flag)) {
+        throw cheetorError(`duplicate option flag "${flag}"`);
+      }
+
+      seenFlags.add(flag);
+    }
+
     assertConfig(config);
+
+    for (const flag of seenFlags) {
+      this.ownFlags.add(flag);
+    }
 
     this.ownOptions.push(
       config ? [name, description, config] : [name, description],
@@ -204,7 +306,7 @@ export class CommandBuilder implements SubcommandBuilder {
     return this;
   }
 
-  action(fn: (...args: unknown[]) => unknown): this {
+  action(fn: Action): this {
     assertFunction(fn, 'command action');
     this.actionFn = fn;
 
@@ -213,9 +315,8 @@ export class CommandBuilder implements SubcommandBuilder {
 
   /**
   Materialize this node (and its subtree) as a Commander command under `parent`.
-  `sink` is a shared cell that records the `Command` whose action actually runs,
-  so `Cheetor.setup` can read the executed command back without re-walking the
-  tree (Commander's own dispatch is the single source of truth for what matched).
+  `sink` carries setup state to the action wrapper; Commander's own dispatch is
+  the single source of truth for what matched.
   */
   build(parent: Command, sink: CommandSink): Command {
     const nameAndArgs = this.argSpec
@@ -237,8 +338,6 @@ export class CommandBuilder implements SubcommandBuilder {
     }
 
     cmd.action((...args: unknown[]): void | Promise<void> => {
-      sink.command = args.at(-1) as Command;
-
       if (this.actionFn) {
         return callAction(this.actionFn, args);
       }
@@ -260,35 +359,51 @@ export class CommandBuilder implements SubcommandBuilder {
   }
 }
 
+function moduleSource(
+  module: ModuleInput | undefined,
+): ModuleInput | undefined {
+  if (module === null || typeof module !== 'object') {
+    return module;
+  }
+
+  if (module.command !== undefined || !('default' in module)) {
+    return module;
+  }
+
+  return (module as { default?: ModuleInput }).default;
+}
+
 /**
 Turn a `Module` into a detached command node, so module-style commands share
 the single data-tree path (`build`) instead of a parallel one. Returns
-undefined when the module has no usable `command` string.
+undefined when the module has no usable `command` string. Imported module
+namespaces may also carry Node's runtime `default` export alongside named fields.
 */
 export function toCommandBuilder(
-  module: Module | undefined,
+  module: ModuleInput | undefined,
+  reservedFlags: ReadonlySet<string>,
+  isNamespace = false,
 ): CommandBuilder | undefined {
-  if (module === undefined) {
+  const source = moduleSource(module);
+
+  if (source === undefined) {
     return undefined;
   }
 
-  if (
-    module === null ||
-    (typeof module !== 'object' && typeof module !== 'function')
-  ) {
+  if (source === null || typeof source !== 'object' || Array.isArray(source)) {
     throw cheetorError(
       'command() expects a command name string or a module object',
     );
   }
 
-  if ('builder' in module || 'handler' in module) {
+  if ('builder' in source || 'handler' in source) {
     throw cheetorError(
       'yargs-style module fields "builder"/"handler" are not supported; use "options"/"action"',
     );
   }
 
-  if (typeof module.command !== 'string') {
-    if (module.command !== undefined) {
+  if (typeof source.command !== 'string') {
+    if (source.command !== undefined) {
       throw cheetorError(
         'module "command" must be a string; yargs-style command arrays/objects are not supported',
       );
@@ -297,18 +412,34 @@ export function toCommandBuilder(
     return undefined;
   }
 
-  const node = new CommandBuilder(module.command);
+  const allowedFields = new Set(['command', 'describe', 'options', 'action']);
 
-  if (module.describe !== undefined) {
-    node.description(module.describe);
+  if (isNamespace) {
+    allowedFields.add('default');
   }
 
-  if (module.options !== undefined) {
-    if (!Array.isArray(module.options)) {
+  const unsupported = Object.keys(source).filter(
+    (key) => !allowedFields.has(key),
+  );
+
+  if (unsupported.length > 0) {
+    throw cheetorError(
+      `unsupported module field(s): ${unsupported.join(', ')}`,
+    );
+  }
+
+  const node = new CommandBuilder(source.command, undefined, reservedFlags);
+
+  if (source.describe !== undefined) {
+    node.description(source.describe);
+  }
+
+  if (source.options !== undefined) {
+    if (!Array.isArray(source.options)) {
       throw cheetorError('module "options" must be an array');
     }
 
-    for (const spec of module.options) {
+    for (const spec of source.options) {
       if (!Array.isArray(spec) || spec.length < 2 || spec.length > 3) {
         throw cheetorError(
           'module option must be a [name, description, config?] tuple',
@@ -319,8 +450,8 @@ export function toCommandBuilder(
     }
   }
 
-  if (module.action !== undefined) {
-    node.action(module.action);
+  if (source.action !== undefined) {
+    node.action(source.action);
   }
 
   return node;

@@ -2,7 +2,7 @@ import pkg from '../../package.json' with { type: 'json' };
 
 import { Cheetor } from '../../src/index.mts';
 
-new Cheetor(pkg, import.meta.url)
+new Cheetor(pkg, new URL('./', import.meta.url))
   .command('deploy', 'Deploy things', (deploy) => {
     deploy.option('-e, --env <env>', 'Target environment');
 

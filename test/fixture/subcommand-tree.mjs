@@ -2,7 +2,7 @@ import pkg from '../../package.json' with { type: 'json' };
 
 import { Cheetor } from '../../src/index.mts';
 
-new Cheetor(pkg, import.meta.url)
+new Cheetor(pkg, new URL('./', import.meta.url))
   .command('a', 'Level A', (a) => {
     a.option('-m, --mode <mode>', 'Mode', { default: 'parent' });
     a.option('-s, --shared <value>', 'Shared at A', { default: 'from-a' });
