@@ -14,11 +14,17 @@ function maskVersion(text: string): string {
 class RunError extends Error {
   info: string[];
 
-  constructor(error: { message: string }, options: ErrorOptions) {
+  code: number | undefined;
+
+  constructor(
+    error: { message: string; code?: number },
+    options: ErrorOptions,
+  ) {
     const message = maskVersion(error.message);
 
     super(message, options);
     this.name = 'RunError';
+    this.code = error.code;
     this.info = message.trim().split(/\r\n|\n/);
   }
 }
@@ -34,7 +40,13 @@ export function Run(...args: string[]): Promise<string[]> {
         .trim()
         .split(/\r\n|\n/);
     })
-    .catch((error: { message: string }) => {
-      throw new RunError(error, { cause: error });
+    .catch((error: { message: string; code?: number; stderr?: string }) => {
+      throw new RunError(
+        {
+          message: error.stderr || error.message,
+          code: error.code,
+        },
+        { cause: error },
+      );
     });
 }

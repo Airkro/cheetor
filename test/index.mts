@@ -1129,6 +1129,44 @@ describe('integration via node child process', () => {
     );
     expect(stdout).toMatchSnapshot();
   });
+
+  it('exits with code 1 on an unknown command', async () => {
+    await expect(
+      Run('./test/fixture/command-action.mjs', 'nope'),
+    ).rejects.toMatchObject({
+      code: 1,
+      info: ["error: unknown command 'nope'"],
+    });
+  });
+
+  it('exits with code 1 on an unknown option', async () => {
+    await expect(
+      Run('./test/fixture/command-action.mjs', 'test', '--bogus'),
+    ).rejects.toMatchObject({
+      code: 1,
+      info: ["error: unknown option '--bogus'"],
+    });
+  });
+
+  it('exits with code 1 on a missing required argument', async () => {
+    await expect(
+      Run('./test/fixture/subcommand.mjs', 'deploy', 'rollout'),
+    ).rejects.toMatchObject({
+      code: 1,
+      info: ["error: missing required argument 'name'"],
+    });
+  });
+
+  it('exits with code 1 and prints help when subcommands are available but missing', async () => {
+    await expect(Run('./test/fixture/subcommand.mjs')).rejects.toMatchObject({
+      code: 1,
+      info: expect.arrayContaining([
+        'cheetor/<version>',
+        'Commands:',
+        '  deploy [options]  Deploy things',
+      ]),
+    });
+  });
 });
 
 describe('public authoring types', () => {
