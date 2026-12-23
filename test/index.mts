@@ -242,7 +242,7 @@ describe('Cheetor constructor', () => {
   it('extracts metadata from pkg object', () => {
     const { c } = makeCheetor(pkgData);
     expect(c.homepage).toBe('https://www.npmjs.com/package/cheetor');
-    expect(c.repository).toBe('git+https://github.com/Airkro/cheetor');
+    expect(c.repository).toBe('https://github.com/Airkro/cheetor');
   });
 
   it('ignores non-github repository and defaults name', () => {
@@ -259,7 +259,24 @@ describe('Cheetor constructor', () => {
     const { c } = makeCheetor({
       repository: 'git+https://github.com/a/b.git',
     });
-    expect(c.repository).toBe('git+https://github.com/a/b');
+    expect(c.repository).toBe('https://github.com/a/b');
+  });
+
+  it('normalizes github repository URL variants', () => {
+    const cases: [string, string][] = [
+      ['https://github.com/a/b/', 'https://github.com/a/b'],
+      ['git@github.com:a/b.git', 'https://github.com/a/b'],
+      ['ssh://git@github.com/a/b.git', 'https://github.com/a/b'],
+      ['git://github.com/a/b.git', 'https://github.com/a/b'],
+      ['git+ssh://git@github.com/a/b.git', 'https://github.com/a/b'],
+      ['git@github.com:a', ''],
+      ['github:a/b', ''],
+    ];
+
+    for (const [repository, expected] of cases) {
+      const { c } = makeCheetor({ repository });
+      expect(c.repository).toBe(expected);
+    }
   });
 
   it('uses pkg name when bin is a string', () => {

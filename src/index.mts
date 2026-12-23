@@ -143,6 +143,15 @@ function repositoryText(repository: string): string {
   return repository.replace(/^git\+/, '').replace(/\.git$/, '');
 }
 
+function normalizeRepository(repository: string): string {
+  const match =
+    /^(?:https?:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git:\/\/github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(
+      repository.trim().replace(/^git\+/, ''),
+    );
+
+  return match ? `https://github.com/${match[1]}` : '';
+}
+
 function normalizeLocation(value: string): string {
   try {
     return new URL(value).href.replace(/\/+$/, '');
@@ -447,9 +456,7 @@ export class Cheetor {
 
     this.homepage = homepage;
     this.version = version;
-    this.repository = repositoryUrl.includes('github.com')
-      ? repositoryUrl.replace(/\.git$/, '')
-      : '';
+    this.repository = normalizeRepository(repositoryUrl);
 
     const cli = new Command(parseBin(bin, name) || name);
 
