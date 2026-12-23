@@ -1236,10 +1236,7 @@ describe('public authoring types', () => {
 
 describe('package entry points', () => {
   it('maps the entry to a typed ESM build for resolvers', () => {
-    expect(pkgData.exports['.']).toEqual({
-      types: './dist/index.d.mts',
-      default: './dist/index.mjs',
-    });
+    expect(pkgData.exports['.']).toBe('./dist/index.mjs');
     expect(pkgData.main).toBe('dist/index.mjs');
     expect(pkgData.types).toBe('dist/index.d.mts');
     expect(pkgData.sideEffects).toBe(false);
