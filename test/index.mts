@@ -14,7 +14,7 @@ import type {
 } from '../src/index.mts';
 import { Cheetor } from '../src/index.mts';
 
-import { Run } from './helper/util.mts';
+import { Run, RunFail } from './helper/util.mts';
 
 const pkgData = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -1007,13 +1007,9 @@ describe('integration via node child process', () => {
   });
 
   it('fail', async () => {
-    await Run('./test/fixture/fail.mjs')
-      .then(() => {
-        throw new Error('should fail');
-      })
-      .catch((error: { info: string[] }) => {
-        expect(error.info).toMatchSnapshot();
-      });
+    const { code, stderr } = await RunFail('./test/fixture/fail.mjs');
+    expect(code).toBe(0);
+    expect(stderr).toMatchSnapshot();
   });
 
   it('command action with force option', async () => {
@@ -1120,13 +1116,12 @@ describe('integration via node child process', () => {
   });
 
   it('parent without leaf lists subcommands on stderr', async () => {
-    await Run('./test/fixture/subcommand.mjs', 'deploy')
-      .then(() => {
-        throw new Error('should write subcommands to stderr');
-      })
-      .catch((error: { info: string[] }) => {
-        expect(error.info).toMatchSnapshot();
-      });
+    const { code, stderr } = await RunFail(
+      './test/fixture/subcommand.mjs',
+      'deploy',
+    );
+    expect(code).toBe(0);
+    expect(stderr).toMatchSnapshot();
   });
 
   it('mid-level help lists its subcommands', async () => {
@@ -1160,41 +1155,44 @@ describe('integration via node child process', () => {
   });
 
   it('exits with code 1 on an unknown command', async () => {
-    await expect(
-      Run('./test/fixture/command-action.mjs', 'nope'),
-    ).rejects.toMatchObject({
-      code: 1,
-      info: ["error: unknown command 'nope'"],
-    });
+    const { code, stderr } = await RunFail(
+      './test/fixture/command-action.mjs',
+      'nope',
+    );
+    expect(code).toBe(1);
+    expect(stderr).toEqual(["error: unknown command 'nope'"]);
   });
 
   it('exits with code 1 on an unknown option', async () => {
-    await expect(
-      Run('./test/fixture/command-action.mjs', 'test', '--bogus'),
-    ).rejects.toMatchObject({
-      code: 1,
-      info: ["error: unknown option '--bogus'"],
-    });
+    const { code, stderr } = await RunFail(
+      './test/fixture/command-action.mjs',
+      'test',
+      '--bogus',
+    );
+    expect(code).toBe(1);
+    expect(stderr).toEqual(["error: unknown option '--bogus'"]);
   });
 
   it('exits with code 1 on a missing required argument', async () => {
-    await expect(
-      Run('./test/fixture/subcommand.mjs', 'deploy', 'rollout'),
-    ).rejects.toMatchObject({
-      code: 1,
-      info: ["error: missing required argument 'name'"],
-    });
+    const { code, stderr } = await RunFail(
+      './test/fixture/subcommand.mjs',
+      'deploy',
+      'rollout',
+    );
+    expect(code).toBe(1);
+    expect(stderr).toEqual(["error: missing required argument 'name'"]);
   });
 
   it('exits with code 1 and prints help when subcommands are available but missing', async () => {
-    await expect(Run('./test/fixture/subcommand.mjs')).rejects.toMatchObject({
-      code: 1,
-      info: expect.arrayContaining([
+    const { code, stderr } = await RunFail('./test/fixture/subcommand.mjs');
+    expect(code).toBe(1);
+    expect(stderr).toEqual(
+      expect.arrayContaining([
         'cheetor/<version>',
         'Commands:',
         '  deploy [options]  Deploy things',
       ]),
-    });
+    );
   });
 });
 

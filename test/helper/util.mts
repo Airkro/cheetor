@@ -7,46 +7,63 @@ const { version } = JSON.parse(
   readFileSync(new URL('../../package.json', import.meta.url), 'utf8'),
 ) as { version: string };
 
+export type RunResult = {
+  code: number;
+  stdout: string[];
+  stderr: string[];
+};
+
 function maskVersion(text: string): string {
   return text.replaceAll(`/${version}`, '/<version>');
 }
 
-class RunError extends Error {
-  info: string[];
+function toLines(text: string): string[] {
+  return maskVersion(text)
+    .trim()
+    .split(/\r\n|\n/);
+}
 
-  code: number | undefined;
+function toStderrLines(text: string): string[] {
+  const trimmed = maskVersion(text).trim();
 
-  constructor(
-    error: { message: string; code?: number },
-    options: ErrorOptions,
-  ) {
-    const message = maskVersion(error.message);
+  return trimmed ? trimmed.split(/\r\n|\n/) : [];
+}
 
-    super(message, options);
-    this.name = 'RunError';
-    this.code = error.code;
-    this.info = message.trim().split(/\r\n|\n/);
+async function execute(...args: string[]): Promise<RunResult> {
+  try {
+    const { stdout, stderr } = await exec('node', args);
+
+    return {
+      code: 0,
+      stdout: toLines(stdout),
+      stderr: toStderrLines(stderr),
+    };
+  } catch (error) {
+    const failure = error as {
+      code?: number;
+      message: string;
+      stdout?: string;
+      stderr?: string;
+    };
+
+    return {
+      code: typeof failure.code === 'number' ? failure.code : 1,
+      stdout: toLines(failure.stdout ?? ''),
+      stderr: toStderrLines(failure.stderr || failure.message),
+    };
   }
 }
 
-export function Run(...args: string[]): Promise<string[]> {
-  return exec('node', args)
-    .then(({ stdout, stderr }) => {
-      if (stderr) {
-        throw new Error(stderr);
-      }
+export async function Run(...args: string[]): Promise<string[]> {
+  const { code, stdout, stderr } = await execute(...args);
 
-      return maskVersion(stdout)
-        .trim()
-        .split(/\r\n|\n/);
-    })
-    .catch((error: { message: string; code?: number; stderr?: string }) => {
-      throw new RunError(
-        {
-          message: error.stderr || error.message,
-          code: error.code,
-        },
-        { cause: error },
-      );
-    });
+  if (code !== 0 || stderr.length > 0) {
+    throw new Error(stderr.length > 0 ? stderr.join('\n') : `exit ${code}`);
+  }
+
+  return stdout;
+}
+
+export function RunFail(...args: string[]): Promise<RunResult> {
+  return execute(...args);
 }
