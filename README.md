@@ -81,7 +81,8 @@ above) and is read through Commander's merged option view.
 
 `new Cheetor(pkg)` expects a plain parsed `package.json` object (strings/paths, arrays, and other
 non-plain values throw) and reads `name`, `version`, `bin`, `homepage`, and `repository` from it.
-Invalid metadata types throw a `TypeError` prefixed with `cheetor:`. A `bin`
+Invalid metadata types throw a `TypeError` prefixed with `cheetor:`. An optional package `name`
+must not be empty or whitespace-only. A `bin`
 string must be non-empty and have no leading/trailing whitespace, and a `bin` record must contain
 at least one entry with non-empty names and values; bin names must not contain whitespace, and
 values must not have leading/trailing whitespace. A single-entry record names the CLI after its
@@ -114,7 +115,7 @@ A leaf command without an action prints its own help instead of exiting silently
 Every node inside a builder callback exposes:
 
 - `command(name, description?, builder?)` — add a child. `name` may carry positionals, e.g. `rollout <name>` or `rm [file]`. Duplicate sibling names throw.
-- `option(name, description, config?)` — add an option, declared on this node only. `name` must start with `-` (e.g. `-f, --fast`, `--level <level>`). Descendants reach an ancestor's option through Commander's option
+- `option(name, description, config?)` — add an option, declared on this node only. `name` must start with `-` and define at most two flags, including at most one short flag, separated by comma, pipe, or space (e.g. `-f, --fast`, `--level <level>`). Descendants reach an ancestor's option through Commander's option
   inheritance (`optsWithGlobals()`): an explicitly passed value applies where it
   is read, while a flag that is not set resolves to the shallowest ancestor that
   declares a default.

@@ -449,6 +449,8 @@ describe('Cheetor constructor', () => {
   it('rejects malformed package metadata with cheetor errors', () => {
     const cases: Array<[unknown, string]> = [
       [{ name: 123 }, 'package name must be a string'],
+      [{ name: '' }, 'package name must not be empty'],
+      [{ name: ' '.repeat(3) }, 'package name must not be empty'],
       [{ version: 123 }, 'package version must be a string'],
       [{ homepage: 123 }, 'package homepage must be a string'],
       [{ repository: 123 }, 'package repository must be a string or an object'],
@@ -830,6 +832,13 @@ describe('Cheetor methods', () => {
     ).not.toThrow();
   });
 
+  it('checks reserved flags split by whitespace or pipe', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    expect(() =>
+      c.command('run', 'Run', (node) => node.option('-x --help', 'Help')),
+    ).toThrow('option flag "--help" is reserved');
+  });
+
   it('rejects malformed and duplicate option flags', () => {
     const cases: Array<[(node: SubcommandBuilder) => unknown, string]> = [
       [
@@ -837,8 +846,35 @@ describe('Cheetor methods', () => {
         'option name must be a flag starting with "-"',
       ],
       [
+        (node) => node.option('<value>', 'Bad'),
+        'option name must be a flag starting with "-"',
+      ],
+      [(node) => node.option('-ab', 'Bad'), 'malformed option flag "-ab"'],
+      [
+        (node) => node.option('-a, -b', 'Bad'),
+        'option name must define at most two flags, including at most one short flag',
+      ],
+      [
+        (node) => node.option('--one, --two, --three', 'Bad'),
+        'option name must define at most two flags, including at most one short flag',
+      ],
+      [
         (node) => {
           node.option('-f, --force', 'Force');
+          node.option('--force', 'Force again');
+        },
+        'duplicate option flag "--force"',
+      ],
+      [
+        (node) => {
+          node.option('-f --force', 'Force');
+          node.option('--force', 'Force again');
+        },
+        'duplicate option flag "--force"',
+      ],
+      [
+        (node) => {
+          node.option('-f | --force', 'Force');
           node.option('--force', 'Force again');
         },
         'duplicate option flag "--force"',

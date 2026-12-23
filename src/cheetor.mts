@@ -201,6 +201,10 @@ export class Cheetor {
     assertOptionalString(homepage, 'package homepage');
     assertBin(bin);
 
+    if (name !== undefined && !name.trim()) {
+      throw cheetorError('package name must not be empty');
+    }
+
     let repositoryUrl = '';
 
     if (typeof repository === 'string') {
@@ -611,8 +615,8 @@ export class Cheetor {
     let { parsed } = this;
 
     if (!parsed) {
-      const argv = nextArgv ?? process.argv;
-      this.parsedArgv = [...argv];
+      const argv = [...(nextArgv ?? process.argv)];
+      this.parsedArgv = argv;
       parsed = this.prepare(this.cli, typeof action === 'function', argv);
       this.parsed = parsed;
       parsed.catch(() => {

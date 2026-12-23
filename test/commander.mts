@@ -160,6 +160,43 @@ describe('real Commander integration', () => {
     );
   });
 
+  it('snapshots injected argv before parsing starts', async () => {
+    const argv = ['node', 'prog', 'echo', 'hi'];
+    const cheetor = new Cheetor({ name: 'prog' }).command(
+      'echo <value>',
+      'Echo',
+      (echo) => {
+        echo.action(() => {});
+      },
+    );
+    const pending = cheetor.setup({ argv });
+
+    argv[3] = 'bye';
+
+    await expect(pending).resolves.toEqual({
+      name: 'echo',
+      args: ['hi'],
+      options: {},
+    });
+  });
+
+  it('accepts space-separated and pipe-separated option flags', async () => {
+    const calls: unknown[] = [];
+    const parsed = await new Cheetor({ name: 'prog' })
+      .command('run', 'Run', (run) => {
+        run
+          .option('-f --force', 'Force')
+          .option('-q | --quiet', 'Quiet')
+          .action((options) => {
+            calls.push(options);
+          });
+      })
+      .setup({ argv: ['node', 'prog', 'run', '--force', '--quiet'] });
+
+    expect(calls).toEqual([{ force: true, quiet: true }]);
+    expect(parsed.options).toEqual({ force: true, quiet: true });
+  });
+
   it('normalizes leading whitespace in command names', async () => {
     const builderCalls: unknown[] = [];
     const parsed = await new Cheetor({ name: 'prog' })

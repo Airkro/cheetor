@@ -71,10 +71,16 @@ function assertConfig(
   }
 }
 
+const SHORT_FLAG = /^-[^-]$/;
+const LONG_FLAG = /^--[^-]/;
+const PLACEHOLDER = /^(?:<[^<>]+>|\[[^[\]]+\])$/;
+
 function parseOptionFlags(name: string): string[] {
   return name
-    .split(',')
-    .map((part) => part.trim().split(/[\s=]/, 1)[0] as string);
+    .trim()
+    .split(/[ |,]+/)
+    .filter((part) => !PLACEHOLDER.test(part))
+    .map((part) => part.split('=', 1)[0] as string);
 }
 
 /*
@@ -275,8 +281,18 @@ export class CommandBuilder implements SubcommandBuilder {
 
     const flags = parseOptionFlags(name);
 
-    if (flags.some((flag) => !/^--?[^\s-]/.test(flag))) {
+    if (flags.length === 0) {
       throw cheetorError('option name must be a flag starting with "-"');
+    }
+
+    for (const flag of flags) {
+      if (!LONG_FLAG.test(flag) && !SHORT_FLAG.test(flag)) {
+        if (/^--?[^\s-]/.test(flag)) {
+          throw cheetorError(`malformed option flag "${flag}"`);
+        }
+
+        throw cheetorError('option name must be a flag starting with "-"');
+      }
     }
 
     const seenFlags = new Set<string>();
@@ -291,6 +307,14 @@ export class CommandBuilder implements SubcommandBuilder {
       }
 
       seenFlags.add(flag);
+    }
+
+    const shortCount = flags.filter((flag) => SHORT_FLAG.test(flag)).length;
+
+    if (flags.length > 2 || shortCount > 1) {
+      throw cheetorError(
+        'option name must define at most two flags, including at most one short flag',
+      );
     }
 
     assertConfig(config);
