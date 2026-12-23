@@ -152,7 +152,7 @@ function repositoryText(repository: string): string {
 
 function normalizeRepository(repository: string): string {
   const match =
-    /^(?:https?:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git:\/\/github\.com\/|git@github\.com:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(
+    /^(?:https?:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git:\/\/github\.com\/|git@github\.com:|github:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(
       repository.trim().replace(/^git\+/, ''),
     );
 

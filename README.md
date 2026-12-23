@@ -61,6 +61,18 @@ env=prod name=api fast=true
 A parent's option can be passed after a subcommand token (note `--env prod`
 above) and is read through Commander's merged option view.
 
+### Metadata and help
+
+`new Cheetor(pkg)` reads `name`, `version`, `bin`, `homepage`, and `repository` from the parsed
+package object. A GitHub `repository` (string or `{ url }`) is normalized to
+`https://github.com/owner/repo`, accepting `https://github.com/...`, `git+https://github.com/...`,
+`git://github.com/...`, `ssh://git@github.com/...`, `git@github.com:...`, and `github:owner/repo`
+forms. Other hosts produce no repository link.
+
+When `version` is set, `-h` starts with a `name/version` header. Help footers show `Website` from
+`homepage` or `website()`, and `Repository` from `repository`; a website that resolves to the same
+location as the repository is omitted.
+
 Running a node that only has children (no action) prints them:
 
 ```bash

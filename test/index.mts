@@ -270,8 +270,11 @@ describe('Cheetor constructor', () => {
       ['ssh://git@github.com/a/b.git', 'https://github.com/a/b'],
       ['git://github.com/a/b.git', 'https://github.com/a/b'],
       ['git+ssh://git@github.com/a/b.git', 'https://github.com/a/b'],
+      ['github:a/b', 'https://github.com/a/b'],
+      ['github:a/b.git', 'https://github.com/a/b'],
+      ['github:a/b/', 'https://github.com/a/b'],
       ['git@github.com:a', ''],
-      ['github:a/b', ''],
+      ['https://gitlab.com/a/b', ''],
     ];
 
     for (const [repository, expected] of cases) {
