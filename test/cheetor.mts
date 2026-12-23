@@ -767,6 +767,10 @@ describe('Cheetor methods', () => {
         'option config must be an object',
       ],
       [
+        (node) => node.option('--x', 'd', [] as never),
+        'option config must be an object',
+      ],
+      [
         (node) => node.option('--x', 'd', 'bad' as never),
         'option config must be an object',
       ],
@@ -1046,6 +1050,10 @@ describe('Cheetor methods', () => {
       ],
       [
         () => c.setup({ argv: 123 } as never),
+        'setup argv must be an array of strings',
+      ],
+      [
+        () => c.setup({ argv: Array.from({ length: 2 }) as never }),
         'setup argv must be an array of strings',
       ],
       [

@@ -58,7 +58,7 @@ function assertConfig(
     return;
   }
 
-  if (config === null || typeof config !== 'object') {
+  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
     throw cheetorError('option config must be an object');
   }
 

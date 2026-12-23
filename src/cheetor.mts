@@ -81,7 +81,10 @@ function assertSetupOptions(
   const { argv } = options as SetupOptions;
 
   if (argv !== undefined) {
-    if (!Array.isArray(argv) || argv.some((arg) => typeof arg !== 'string')) {
+    if (
+      !Array.isArray(argv) ||
+      [...argv].some((arg) => typeof arg !== 'string')
+    ) {
       throw cheetorError('setup argv must be an array of strings');
     }
 
