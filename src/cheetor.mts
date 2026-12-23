@@ -62,15 +62,15 @@ export class Cheetor {
 
   private started = false;
 
-  homepage: string | undefined;
+  private readonly homepageValue: string | undefined;
 
-  repository: string;
+  private readonly repositoryValue: string;
 
-  root: string | URL;
+  private readonly rootValue: string | URL;
 
-  site: string | undefined;
+  private readonly versionValue: string | undefined;
 
-  version: string | undefined;
+  private siteValue: string | undefined;
 
   constructor(pkg: Pkg, root: string | URL = import.meta.url) {
     if (typeof pkg !== 'object' || pkg === null) {
@@ -79,16 +79,16 @@ export class Cheetor {
       );
     }
 
-    this.root = root;
+    this.rootValue = root;
 
     const { bin, homepage, name = 'cheetor', version } = pkg;
     const { repository } = pkg;
     const repositoryUrl =
       typeof repository === 'string' ? repository : (repository?.url ?? '');
 
-    this.homepage = homepage;
-    this.version = version;
-    this.repository = normalizeRepository(repositoryUrl);
+    this.homepageValue = homepage;
+    this.versionValue = version;
+    this.repositoryValue = normalizeRepository(repositoryUrl);
 
     const cli = new Command(parseBin(bin, name) || name);
 
@@ -171,6 +171,26 @@ export class Cheetor {
         'setup() has already been called; register commands and call config() before setup()',
       );
     }
+  }
+
+  get homepage(): string | undefined {
+    return this.homepageValue;
+  }
+
+  get repository(): string {
+    return this.repositoryValue;
+  }
+
+  get root(): string | URL {
+    return this.rootValue;
+  }
+
+  get site(): string | undefined {
+    return this.siteValue;
+  }
+
+  get version(): string | undefined {
+    return this.versionValue;
   }
 
   config(func: (cli: Cli) => Cli): this {
@@ -270,7 +290,7 @@ export class Cheetor {
   website(site: string): this {
     this.ensureConfigurable();
     assertString(site, 'website');
-    this.site = site;
+    this.siteValue = site;
 
     return this;
   }

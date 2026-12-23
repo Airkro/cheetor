@@ -18,6 +18,20 @@ Build interactive command line tools.
 npm install cheetor --save
 ```
 
+## Exports
+
+| Export              | Kind  | Description                                                   |
+| ------------------- | ----- | ------------------------------------------------------------- |
+| `Cheetor`           | class | CLI builder entry point.                                      |
+| `Cli`               | type  | Commander `Command` type passed to `config()` callbacks.      |
+| `Parsed`            | type  | `{ name, args, options }` result returned by `setup()`.       |
+| `Pkg`               | type  | Parsed `package.json` fields accepted by the constructor.     |
+| `Module`            | type  | Command module object accepted by `command()` and loaders.    |
+| `OptionSpec`        | type  | Readonly `[name, description, config?]` option tuple.         |
+| `OptionConfig`      | type  | Option configuration object; only `{ default }` is supported. |
+| `SubcommandBuilder` | type  | Fluent authoring surface passed to builder callbacks.         |
+| `Bin`               | type  | Accepted `pkg.bin` shapes (string, record, or `undefined`).   |
+
 ## Usage
 
 ```mjs
@@ -65,9 +79,14 @@ above) and is read through Commander's merged option view.
 
 `new Cheetor(pkg)` reads `name`, `version`, `bin`, `homepage`, and `repository` from the parsed
 package object. A GitHub `repository` (string or `{ url }`) is normalized to
-`https://github.com/owner/repo`, accepting `https://github.com/...`, `git+https://github.com/...`,
-`git://github.com/...`, `ssh://git@github.com/...`, `git@github.com:...`, and `github:owner/repo`
-forms. Other hosts produce no repository link.
+`https://github.com/owner/repo`, accepting `https://github.com/...`, `http://github.com/...`,
+`git+https://github.com/...`, `git://github.com/...`, `ssh://git@github.com/...`,
+`git@github.com:...`, and `github:owner/repo` forms. Host matching is case-insensitive,
+surrounding whitespace is ignored, and other hosts or malformed values produce no repository link.
+
+The `homepage`, `repository`, `root`, `site`, and `version` properties are read-only. Use
+`website()` before `setup()` to set `site`; assigning metadata directly is rejected by TypeScript
+and at runtime.
 
 When `version` is set, `-h` starts with a `name/version` header. Help footers show `Website` from
 `homepage` or `website()`, and `Repository` from `repository`; a website that resolves to the same

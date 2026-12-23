@@ -20,8 +20,8 @@ export function repositoryText(repository: string): string {
 
 export function normalizeRepository(repository: string): string {
   const match =
-    /^(?:https?:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git:\/\/github\.com\/|git@github\.com:|github:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(
-      repository.trim().replace(/^git\+/, ''),
+    /^(?:https?:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git:\/\/github\.com\/|git@github\.com:|github:)([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(
+      repository.trim().replace(/^git\+/i, ''),
     );
 
   return match ? `https://github.com/${match[1]}` : '';
