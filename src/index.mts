@@ -57,9 +57,16 @@ function parseBin(bin: Bin, name: string): string | false {
   return bins[0] as string;
 }
 
+function cheetorError(
+  message: string,
+  ErrorType: ErrorConstructor = TypeError,
+): Error {
+  return new ErrorType(`cheetor: ${message}`);
+}
+
 function assertString(value: unknown, label: string): asserts value is string {
   if (typeof value !== 'string') {
-    throw new TypeError(`cheetor: ${label} must be a string`);
+    throw cheetorError(`${label} must be a string`);
   }
 }
 
@@ -71,7 +78,7 @@ function assertOptionalString(value: unknown, label: string): void {
 
 function assertFunction(value: unknown, label: string): void {
   if (typeof value !== 'function') {
-    throw new TypeError(`cheetor: ${label} must be a function`);
+    throw cheetorError(`${label} must be a function`);
   }
 }
 
@@ -89,14 +96,14 @@ function assertConfig(
   }
 
   if (config === null || typeof config !== 'object') {
-    throw new TypeError('cheetor: option config must be an object');
+    throw cheetorError('option config must be an object');
   }
 
   const unsupported = Object.keys(config).filter((key) => key !== 'default');
 
   if (unsupported.length > 0) {
-    throw new TypeError(
-      `cheetor: unsupported option config key(s): ${unsupported.join(', ')}; only "default" is supported`,
+    throw cheetorError(
+      `unsupported option config key(s): ${unsupported.join(', ')}; only "default" is supported`,
     );
   }
 }
@@ -219,7 +226,7 @@ class CommandBuilder implements SubcommandBuilder {
 
   private adopt(child: CommandBuilder): void {
     if (this.children.has(child.token)) {
-      throw new TypeError(`cheetor: duplicate command "${child.token}"`);
+      throw cheetorError(`duplicate command "${child.token}"`);
     }
 
     this.children.set(child.token, child);
@@ -271,9 +278,7 @@ class CommandBuilder implements SubcommandBuilder {
     assertString(description, 'option description');
 
     if (!/^-\S/.test(name)) {
-      throw new TypeError(
-        'cheetor: option name must be a flag starting with "-"',
-      );
+      throw cheetorError('option name must be a flag starting with "-"');
     }
 
     assertConfig(config);
@@ -357,21 +362,21 @@ function toCommandBuilder(
     module === null ||
     (typeof module !== 'object' && typeof module !== 'function')
   ) {
-    throw new TypeError(
-      'cheetor: command() expects a command name string or a module object',
+    throw cheetorError(
+      'command() expects a command name string or a module object',
     );
   }
 
   if ('builder' in module || 'handler' in module) {
-    throw new TypeError(
-      'cheetor: yargs-style module fields "builder"/"handler" are not supported; use "options"/"action"',
+    throw cheetorError(
+      'yargs-style module fields "builder"/"handler" are not supported; use "options"/"action"',
     );
   }
 
   if (typeof module.command !== 'string') {
     if (module.command !== undefined) {
-      throw new TypeError(
-        'cheetor: module "command" must be a string; yargs-style command arrays/objects are not supported',
+      throw cheetorError(
+        'module "command" must be a string; yargs-style command arrays/objects are not supported',
       );
     }
 
@@ -386,13 +391,13 @@ function toCommandBuilder(
 
   if (module.options !== undefined) {
     if (!Array.isArray(module.options)) {
-      throw new TypeError('cheetor: module "options" must be an array');
+      throw cheetorError('module "options" must be an array');
     }
 
     for (const spec of module.options) {
       if (!Array.isArray(spec) || spec.length < 2 || spec.length > 3) {
-        throw new TypeError(
-          'cheetor: module option must be a [name, description, config?] tuple',
+        throw cheetorError(
+          'module option must be a [name, description, config?] tuple',
         );
       }
 
@@ -442,7 +447,7 @@ export class Cheetor {
 
   constructor(pkg: Pkg, root: string | URL = import.meta.url) {
     if (typeof pkg !== 'object' || pkg === null) {
-      throw new TypeError(
+      throw cheetorError(
         'Cheetor constructor expects a parsed package.json object, not a path',
       );
     }
@@ -516,7 +521,7 @@ export class Cheetor {
 
     for (const node of loaded) {
       if (seen.has(node.token)) {
-        throw new TypeError(`cheetor: duplicate command "${node.token}"`);
+        throw cheetorError(`duplicate command "${node.token}"`);
       }
 
       seen.add(node.token);
@@ -535,8 +540,8 @@ export class Cheetor {
 
   private ensureConfigurable(): void {
     if (this.started) {
-      throw new TypeError(
-        'cheetor: setup() has already been called; register commands and call config() before setup()',
+      throw cheetorError(
+        'setup() has already been called; register commands and call config() before setup()',
       );
     }
   }
@@ -564,8 +569,8 @@ export class Cheetor {
     this.ensureConfigurable();
 
     if (legacy.length > 0) {
-      throw new TypeError(
-        'cheetor: yargs-style command(name, description, builder, handler) arguments are not supported; use command(name, description, (node) => { node.option(...).action(...) })',
+      throw cheetorError(
+        'yargs-style command(name, description, builder, handler) arguments are not supported; use command(name, description, (node) => { node.option(...).action(...) })',
       );
     }
 
@@ -586,8 +591,8 @@ export class Cheetor {
       target === null ||
       (typeof target !== 'object' && typeof target !== 'function')
     ) {
-      throw new TypeError(
-        'cheetor: command() expects a command name string or a module object',
+      throw cheetorError(
+        'command() expects a command name string or a module object',
       );
     }
 
@@ -661,8 +666,9 @@ export class Cheetor {
   Commander hooks (`cli.hook('preAction', ...)`) instead.
   */
   middleware(..._args: unknown[]): never {
-    throw new Error(
+    throw cheetorError(
       'Cheetor.middleware() was removed; use config((cli) => cli.hook("preAction", ...)) instead',
+      Error,
     );
   }
 }
