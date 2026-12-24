@@ -2,10 +2,12 @@ import { Command } from 'commander';
 
 import {
   assertFunction,
+  assertObject,
   assertOptionalFunction,
   assertOptionalString,
   assertString,
   cheetorError,
+  isRecord,
 } from './errors.mts';
 
 export type OptionConfig = { default?: unknown };
@@ -27,17 +29,10 @@ export type Module = {
 export type ModuleInput = Omit<Module, 'command'> & { command?: string };
 
 /**
-Shared cell threaded through `build` so actions can read setup state; the
-`Command` that actually handled parsing is recorded by Commander's `preAction`
-hook and read by `setup` for `parsed`.
-*/
-export type CommandSink = { command?: Command; hasSetupAction?: boolean };
-
-/**
 The public surface handed to a `builder` callback: only the fluent authoring
-methods. The engine-lowering plumbing (`build`, `createChild`, `toCommandBuilder`,
-...) stays internal to cheetor so callers cannot drive the Commander
-construction directly or be tripped by `command()` returning `this`.
+methods. The engine-lowering plumbing (`build`, `toCommandBuilder`, ...) stays
+internal to cheetor so callers cannot drive the Commander construction directly
+or be tripped by `command()` returning `this`.
 */
 export interface SubcommandBuilder {
   command(
@@ -58,9 +53,7 @@ function assertConfig(
     return;
   }
 
-  if (config === null || typeof config !== 'object' || Array.isArray(config)) {
-    throw cheetorError('option config must be an object');
-  }
+  assertObject(config, 'option config must be an object');
 
   const unsupported = Object.keys(config).filter((key) => key !== 'default');
 
@@ -71,16 +64,37 @@ function assertConfig(
   }
 }
 
-const SHORT_FLAG = /^-[^-]$/;
-const LONG_FLAG = /^--[^-]/;
+const SHORT_FLAG = /^-[^-\s=<>[\]]$/;
+const LONG_FLAG = /^--[^-\s=<>[\]][^\s=<>[\]]*$/;
 const PLACEHOLDER = /^(?:<[^<>]+>|\[[^[\]]+\])$/;
 
+function assertOptionFlag(flag: string): void {
+  if (SHORT_FLAG.test(flag) || LONG_FLAG.test(flag)) {
+    return;
+  }
+
+  if (/^--?[^\s-]/.test(flag)) {
+    throw cheetorError(`malformed option flag "${flag}"`);
+  }
+
+  throw cheetorError('option name must be a flag starting with "-"');
+}
+
 function parseOptionFlags(name: string): string[] {
-  return name
+  const flags = name
     .trim()
     .split(/[ |,]+/)
-    .filter((part) => !PLACEHOLDER.test(part))
-    .map((part) => part.split('=', 1)[0] as string);
+    .filter((part) => !PLACEHOLDER.test(part));
+
+  for (const flag of flags) {
+    assertOptionFlag(flag);
+  }
+
+  if (flags.length === 0) {
+    throw cheetorError('option name must be a flag starting with "-"');
+  }
+
+  return flags;
 }
 
 /*
@@ -90,7 +104,7 @@ value as the third positional argument, so translate the spec before registering
 function applyOption(cmd: Command, spec: OptionSpec): void {
   const [name, description, config] = spec;
 
-  if (config && config.default !== undefined) {
+  if (config?.default !== undefined) {
     cmd.addOption(cmd.createOption(name, description).default(config.default));
 
     return;
@@ -126,9 +140,9 @@ each option only on its own command and adds no positional-options or
 ancestor-option copying of its own — it stays a thin preset over the engine.
 */
 export class CommandBuilder implements SubcommandBuilder {
-  private rawName: string;
+  private readonly nameAndArgs: string;
 
-  private ownDescription = '';
+  private ownDescription: string;
 
   private ownOptions: OptionSpec[] = [];
 
@@ -151,9 +165,15 @@ export class CommandBuilder implements SubcommandBuilder {
     description: string | undefined,
     reservedFlags: ReadonlySet<string>,
   ) {
-    this.rawName = rawName.trim();
+    assertString(rawName, 'command name');
+    assertOptionalString(description, 'command description');
+
+    const parts = rawName.trim().split(/\s+/);
+
+    this.token = parts[0] as string;
+    this.nameAndArgs = parts.join(' ');
     this.reservedFlags = reservedFlags;
-    this.token = this.rawName.split(/\s+/, 1)[0] as string;
+    this.ownDescription = description ?? '';
 
     if (!this.token) {
       throw cheetorError('command name must not be empty');
@@ -162,14 +182,6 @@ export class CommandBuilder implements SubcommandBuilder {
     if (this.token.startsWith('-')) {
       throw cheetorError('command name must not start with "-"');
     }
-
-    if (description) {
-      this.ownDescription = description;
-    }
-  }
-
-  private get argSpec(): string {
-    return this.rawName.split(/\s+/).slice(1).join(' ');
   }
 
   private adopt(child: CommandBuilder): void {
@@ -189,31 +201,18 @@ export class CommandBuilder implements SubcommandBuilder {
     this.children.set(child.token, child);
   }
 
-  childList(): CommandBuilder[] {
-    return this.children.values().toArray();
-  }
-
   command(
     name: string,
     description?: string,
     builder?: (node: SubcommandBuilder) => void,
   ): this {
-    assertString(name, 'command name');
-    assertOptionalString(description, 'command description');
-    assertOptionalFunction(builder, 'command builder');
+    const child = new CommandBuilder(name, description, this.reservedFlags);
 
-    const child = this.createChild(name, description);
+    assertOptionalFunction(builder, 'command builder');
+    this.adopt(child);
     builder?.(child);
 
     return this;
-  }
-
-  createChild(name: string, description?: string): CommandBuilder {
-    const child = new CommandBuilder(name, description, this.reservedFlags);
-
-    this.adopt(child);
-
-    return child;
   }
 
   alias(name: string): this {
@@ -242,9 +241,10 @@ export class CommandBuilder implements SubcommandBuilder {
     }
 
     if (this.parent) {
-      const siblings = this.parent
-        .childList()
-        .filter((sibling) => sibling !== this);
+      const siblings = this.parent.children
+        .values()
+        .filter((sibling) => sibling !== this)
+        .toArray();
 
       for (const sibling of siblings) {
         if (sibling.token === name) {
@@ -280,22 +280,8 @@ export class CommandBuilder implements SubcommandBuilder {
     assertString(description, 'option description');
 
     const flags = parseOptionFlags(name);
-
-    if (flags.length === 0) {
-      throw cheetorError('option name must be a flag starting with "-"');
-    }
-
-    for (const flag of flags) {
-      if (!LONG_FLAG.test(flag) && !SHORT_FLAG.test(flag)) {
-        if (/^--?[^\s-]/.test(flag)) {
-          throw cheetorError(`malformed option flag "${flag}"`);
-        }
-
-        throw cheetorError('option name must be a flag starting with "-"');
-      }
-    }
-
     const seenFlags = new Set<string>();
+    let shortCount = 0;
 
     for (const flag of flags) {
       if (this.reservedFlags.has(flag)) {
@@ -306,10 +292,12 @@ export class CommandBuilder implements SubcommandBuilder {
         throw cheetorError(`duplicate option flag "${flag}"`);
       }
 
+      if (SHORT_FLAG.test(flag)) {
+        shortCount += 1;
+      }
+
       seenFlags.add(flag);
     }
-
-    const shortCount = flags.filter((flag) => SHORT_FLAG.test(flag)).length;
 
     if (flags.length > 2 || shortCount > 1) {
       throw cheetorError(
@@ -319,7 +307,7 @@ export class CommandBuilder implements SubcommandBuilder {
 
     assertConfig(config);
 
-    for (const flag of seenFlags) {
+    for (const flag of flags) {
       this.ownFlags.add(flag);
     }
 
@@ -339,15 +327,14 @@ export class CommandBuilder implements SubcommandBuilder {
 
   /**
   Materialize this node (and its subtree) as a Commander command under `parent`.
-  `sink` carries setup state to the action wrapper; Commander's own dispatch is
-  the single source of truth for what matched.
+  Commander's own dispatch is the single source of truth for what matched.
   */
-  build(parent: Command, sink: CommandSink): Command {
-    const nameAndArgs = this.argSpec
-      ? `${this.token} ${this.argSpec}`
-      : this.token;
+  build(parent: Command, hasSetupAction: boolean): Command {
+    const cmd = parent
+      .command(this.nameAndArgs)
+      .description(this.ownDescription);
 
-    const cmd = parent.command(nameAndArgs).description(this.ownDescription);
+    cmd.helpOption('-h, --help', 'Display this message');
 
     for (const alias of this.aliases) {
       cmd.alias(alias);
@@ -357,8 +344,8 @@ export class CommandBuilder implements SubcommandBuilder {
       applyOption(cmd, spec);
     }
 
-    for (const child of this.childList()) {
-      child.build(cmd, sink);
+    for (const child of this.children.values()) {
+      child.build(cmd, hasSetupAction);
     }
 
     cmd.action((...args: unknown[]): void | Promise<void> => {
@@ -374,7 +361,7 @@ export class CommandBuilder implements SubcommandBuilder {
         return;
       }
 
-      if (!sink.hasSetupAction) {
+      if (!hasSetupAction) {
         cmd.outputHelp();
       }
     });
@@ -386,16 +373,19 @@ export class CommandBuilder implements SubcommandBuilder {
 function moduleSource(
   module: ModuleInput | undefined,
 ): ModuleInput | undefined {
-  if (module === null || typeof module !== 'object') {
+  if (
+    !isRecord(module) ||
+    module.command !== undefined ||
+    !('default' in module)
+  ) {
     return module;
   }
 
-  if (module.command !== undefined || !('default' in module)) {
-    return module;
-  }
-
-  return (module as { default?: ModuleInput }).default;
+  return module.default as ModuleInput | undefined;
 }
+
+const MODULE_FIELDS = new Set(['command', 'describe', 'options', 'action']);
+const NAMESPACE_FIELDS = new Set([...MODULE_FIELDS, 'default']);
 
 /**
 Turn a `Module` into a detached command node, so module-style commands share
@@ -414,7 +404,7 @@ export function toCommandBuilder(
     return undefined;
   }
 
-  if (source === null || typeof source !== 'object' || Array.isArray(source)) {
+  if (!isRecord(source)) {
     throw cheetorError(
       'command() expects a command name string or a module object',
     );
@@ -436,12 +426,7 @@ export function toCommandBuilder(
     return undefined;
   }
 
-  const allowedFields = new Set(['command', 'describe', 'options', 'action']);
-
-  if (isNamespace) {
-    allowedFields.add('default');
-  }
-
+  const allowedFields = isNamespace ? NAMESPACE_FIELDS : MODULE_FIELDS;
   const unsupported = Object.keys(source).filter(
     (key) => !allowedFields.has(key),
   );
@@ -452,11 +437,11 @@ export function toCommandBuilder(
     );
   }
 
-  const node = new CommandBuilder(source.command, undefined, reservedFlags);
-
-  if (source.describe !== undefined) {
-    node.description(source.describe);
-  }
+  const node = new CommandBuilder(
+    source.command,
+    source.describe,
+    reservedFlags,
+  );
 
   if (source.options !== undefined) {
     if (!Array.isArray(source.options)) {

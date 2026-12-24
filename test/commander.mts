@@ -11,19 +11,17 @@ describe('real Commander integration', () => {
   it('passes the Commander instance to config callbacks before parsing', async () => {
     const seen: string[] = [];
     let configuredName = '';
-    const parsed = await withArgv(['node', 'prog', 'echo', 'hi'], () =>
-      new Cheetor({ name: 'prog' })
-        .config((cli) => {
-          configuredName = cli.name() as string;
-          return cli;
-        })
-        .command('echo <value>', 'Echo', (echo) => {
-          echo.action((value) => {
-            seen.push(value as string);
-          });
-        })
-        .setup(),
-    );
+    const parsed = await new Cheetor({ name: 'prog' })
+      .config((cli) => {
+        configuredName = cli.name() as string;
+        return cli;
+      })
+      .command('echo <value>', 'Echo', (echo) => {
+        echo.action((value) => {
+          seen.push(value as string);
+        });
+      })
+      .setup({ argv: ['node', 'prog', 'echo', 'hi'] });
     expect(configuredName).toBe('prog');
     expect(seen).toEqual(['hi']);
     expect(parsed).toEqual({ name: 'echo', args: ['hi'], options: {} });
@@ -31,24 +29,31 @@ describe('real Commander integration', () => {
 
   it('dispatches actions with merged ancestor options and aliases', async () => {
     const calls: unknown[][] = [];
-    const parsed = await withArgv(
-      ['node', 'prog', 'deploy', 'go', 'api', '--env', 'prod', '--fast'],
-      async () =>
-        new Cheetor({ name: 'prog' }, FIXTURE)
-          .command('deploy', 'Deploy', (deploy) => {
-            deploy.option('-e, --env <env>', 'Env', { default: 'dev' });
-            deploy.command('rollout <name>', 'Rollout', (rollout) => {
-              rollout
-                .alias('go')
-                .option('-f, --fast', 'Fast')
-                .action(async (name, options) => {
-                  await Promise.resolve();
-                  calls.push([name, options]);
-                });
+    const parsed = await new Cheetor({ name: 'prog' }, FIXTURE)
+      .command('deploy', 'Deploy', (deploy) => {
+        deploy.option('-e, --env <env>', 'Env', { default: 'dev' });
+        deploy.command('rollout <name>', 'Rollout', (rollout) => {
+          rollout
+            .alias('go')
+            .option('-f, --fast', 'Fast')
+            .action(async (name, options) => {
+              await Promise.resolve();
+              calls.push([name, options]);
             });
-          })
-          .setup(),
-    );
+        });
+      })
+      .setup({
+        argv: [
+          'node',
+          'prog',
+          'deploy',
+          'go',
+          'api',
+          '--env',
+          'prod',
+          '--fast',
+        ],
+      });
     expect(calls).toEqual([['api', { fast: true, env: 'prod' }]]);
     expect(parsed).toEqual({
       name: 'rollout',
@@ -59,56 +64,49 @@ describe('real Commander integration', () => {
 
   it('awaits async actions before setup resolves', async () => {
     const order: string[] = [];
-    await withArgv(['node', 'prog', 'slow'], async () => {
-      await new Cheetor({ name: 'prog' })
-        .command('slow', 'Slow', (slow) => {
-          slow.action(async () => {
-            await new Promise((resolve) => {
-              setTimeout(resolve, 10);
-            });
-            order.push('action');
+    await new Cheetor({ name: 'prog' })
+      .command('slow', 'Slow', (slow) => {
+        slow.action(async () => {
+          await new Promise((resolve) => {
+            setTimeout(resolve, 10);
           });
-        })
-        .setup();
-      order.push('setup');
-    });
+          order.push('action');
+        });
+      })
+      .setup({ argv: ['node', 'prog', 'slow'] });
+    order.push('setup');
     expect(order).toEqual(['action', 'setup']);
   });
 
   it('prints help for a leaf command without action', async () => {
     let output = '';
-    await withArgv(['node', 'prog', 'ping'], async () => {
-      const parsed = await new Cheetor({ name: 'prog' })
-        .config((cli) =>
-          cli.configureOutput({
-            writeOut: (text) => {
-              output += text;
-            },
-          }),
-        )
-        .command('ping', 'Ping the server')
-        .setup();
-      expect(parsed.name).toBe('ping');
-    });
+    const parsed = await new Cheetor({ name: 'prog' })
+      .config((cli) =>
+        cli.configureOutput({
+          writeOut: (text) => {
+            output += text;
+          },
+        }),
+      )
+      .command('ping', 'Ping the server')
+      .setup({ argv: ['node', 'prog', 'ping'] });
+    expect(parsed.name).toBe('ping');
     expect(output).toContain('Ping the server');
     expect(output).toContain('Usage: prog ping [options]');
   });
 
   it('keeps a leaf command without action silent when setup handles the result', async () => {
     let output = '';
-    let result = '';
-    await withArgv(['node', 'prog', 'ping'], async () => {
-      result = await new Cheetor({ name: 'prog' })
-        .config((cli) =>
-          cli.configureOutput({
-            writeOut: (text) => {
-              output += text;
-            },
-          }),
-        )
-        .command('ping', 'Ping the server')
-        .setup(() => 'handled');
-    });
+    const result = await new Cheetor({ name: 'prog' })
+      .config((cli) =>
+        cli.configureOutput({
+          writeOut: (text) => {
+            output += text;
+          },
+        }),
+      )
+      .command('ping', 'Ping the server')
+      .setup(() => 'handled', { argv: ['node', 'prog', 'ping'] });
     expect(result).toBe('handled');
     expect(output).toBe('');
   });
@@ -224,20 +222,18 @@ describe('real Commander integration', () => {
 
   it('declares each option only on the command that defines it', async () => {
     let root: Cli | undefined;
-    await withArgv(['node', 'prog', 'deploy', 'rollout', 'api'], async () => {
-      await new Cheetor({ name: 'prog' })
-        .config((cli) => {
-          root = cli;
-          return cli;
-        })
-        .command('deploy', 'Deploy', (deploy) => {
-          deploy.option('-e, --env <env>', 'Env');
-          deploy.command('rollout <name>', 'Rollout', (rollout) => {
-            rollout.option('-f, --fast', 'Fast').action(() => {});
-          });
-        })
-        .setup();
-    });
+    await new Cheetor({ name: 'prog' })
+      .config((cli) => {
+        root = cli;
+        return cli;
+      })
+      .command('deploy', 'Deploy', (deploy) => {
+        deploy.option('-e, --env <env>', 'Env');
+        deploy.command('rollout <name>', 'Rollout', (rollout) => {
+          rollout.option('-f, --fast', 'Fast').action(() => {});
+        });
+      })
+      .setup({ argv: ['node', 'prog', 'deploy', 'rollout', 'api'] });
     const deploy = root?.commands.find((entry) => entry.name() === 'deploy');
     const rollout = deploy?.commands.find(
       (entry) => entry.name() === 'rollout',
@@ -252,21 +248,19 @@ describe('real Commander integration', () => {
 
   it('declares same-named options independently at each level', async () => {
     let root: Cli | undefined;
-    await withArgv(['node', 'prog', 'a', 'b'], async () => {
-      await new Cheetor({ name: 'prog' })
-        .config((cli) => {
-          root = cli;
-          return cli;
-        })
-        .command('a', 'Level A', (a) => {
-          a.option('-s, --shared <value>', 'From A', { default: 'from-a' });
-          a.command('b', 'Level B', (b) => {
-            b.option('-s, --shared <value>', 'From B', { default: 'from-b' });
-            b.action(() => {});
-          });
-        })
-        .setup();
-    });
+    await new Cheetor({ name: 'prog' })
+      .config((cli) => {
+        root = cli;
+        return cli;
+      })
+      .command('a', 'Level A', (a) => {
+        a.option('-s, --shared <value>', 'From A', { default: 'from-a' });
+        a.command('b', 'Level B', (b) => {
+          b.option('-s, --shared <value>', 'From B', { default: 'from-b' });
+          b.action(() => {});
+        });
+      })
+      .setup({ argv: ['node', 'prog', 'a', 'b'] });
     const nodeA = root?.commands.find((entry) => entry.name() === 'a');
     const nodeB = nodeA?.commands.find((entry) => entry.name() === 'b');
     const sharedA = nodeA?.options.find((option) =>
@@ -285,14 +279,12 @@ describe('real Commander integration', () => {
       .spyOn(process.stderr, 'write')
       .mockImplementation(() => true);
     try {
-      await withArgv(['node', 'prog', 'deploy'], async () => {
-        const parsed = await new Cheetor({ name: 'prog' })
-          .command('deploy', 'Deploy', (deploy) => {
-            deploy.command('rollout', 'Rollout a service');
-          })
-          .setup();
-        expect(parsed.name).toBe('deploy');
-      });
+      const parsed = await new Cheetor({ name: 'prog' })
+        .command('deploy', 'Deploy', (deploy) => {
+          deploy.command('rollout', 'Rollout a service');
+        })
+        .setup({ argv: ['node', 'prog', 'deploy'] });
+      expect(parsed.name).toBe('deploy');
       expect(write).toHaveBeenCalledWith('Available subcommands: rollout\n');
     } finally {
       write.mockRestore();
@@ -302,28 +294,26 @@ describe('real Commander integration', () => {
   it('renders help header and deduplicated footer with real Commander', async () => {
     let output = '';
     let code = '';
-    await withArgv(['node', 'prog', 'ping', '-h'], async () => {
-      await new Cheetor({
-        name: 'prog',
-        version: '1.2.3',
-        repository: { url: 'git+https://github.com/a/b.git' },
-      })
-        .config((cli) => {
-          cli.exitOverride();
-          cli.configureOutput({
-            writeOut: (text) => {
-              output += text;
-            },
-          });
-          return cli;
-        })
-        .website('https://github.com/a/b/')
-        .command('ping', 'Ping the server')
-        .setup()
-        .catch((error: { code?: string }) => {
-          code = error.code ?? '';
+    await new Cheetor({
+      name: 'prog',
+      version: '1.2.3',
+      repository: { url: 'git+https://github.com/a/b.git' },
+    })
+      .config((cli) => {
+        cli.exitOverride();
+        cli.configureOutput({
+          writeOut: (text) => {
+            output += text;
+          },
         });
-    });
+        return cli;
+      })
+      .website('https://github.com/a/b/')
+      .command('ping', 'Ping the server')
+      .setup({ argv: ['node', 'prog', 'ping', '-h'] })
+      .catch((error: { code?: string }) => {
+        code = error.code ?? '';
+      });
     expect(code).toBe('commander.helpDisplayed');
     expect(output).toContain('prog/1.2.3');
     expect(output).toContain('Repository: https://github.com/a/b');
@@ -332,79 +322,71 @@ describe('real Commander integration', () => {
 
   it('tracks config-added Commander commands in Parsed through preAction', async () => {
     const calls: unknown[][] = [];
-    await withArgv(['node', 'prog', 'raw', 'hi', '--flag'], async () => {
-      const parsed = await new Cheetor({ name: 'prog' })
-        .config((cli) => {
-          cli
-            .command('raw <value>')
-            .option('--flag', 'Flag')
-            .action((value: string, options: { flag?: boolean }) => {
-              calls.push([value, options]);
-            });
-          return cli;
-        })
-        .setup();
-      expect(calls).toEqual([['hi', { flag: true }]]);
-      expect(parsed).toEqual({
-        name: 'raw',
-        args: ['hi'],
-        options: { flag: true },
-      });
+    const parsed = await new Cheetor({ name: 'prog' })
+      .config((cli) => {
+        cli
+          .command('raw <value>')
+          .option('--flag', 'Flag')
+          .action((value: string, options: { flag?: boolean }) => {
+            calls.push([value, options]);
+          });
+        return cli;
+      })
+      .setup({ argv: ['node', 'prog', 'raw', 'hi', '--flag'] });
+    expect(calls).toEqual([['hi', { flag: true }]]);
+    expect(parsed).toEqual({
+      name: 'raw',
+      args: ['hi'],
+      options: { flag: true },
     });
   });
 
   it('routes config-added aliases and merges root options', async () => {
     const calls: unknown[][] = [];
-    await withArgv(
-      ['node', 'prog', 'r', 'hi', '--flag', '--global', 'g'],
-      async () => {
-        const parsed = await new Cheetor({ name: 'prog' })
-          .config((cli) => {
-            cli.option('--global <value>', 'Global');
-            cli
-              .command('raw <value>')
-              .alias('r')
-              .option('--flag', 'Flag')
-              .action((value: string, _options: unknown, command: Cli) => {
-                calls.push([value, command.optsWithGlobals()]);
-              });
-            return cli;
-          })
-          .setup();
-        expect(calls).toEqual([['hi', { global: 'g', flag: true }]]);
-        expect(parsed).toEqual({
-          name: 'raw',
-          args: ['hi'],
-          options: { global: 'g', flag: true },
-        });
-      },
-    );
+    const parsed = await new Cheetor({ name: 'prog' })
+      .config((cli) => {
+        cli.option('--global <value>', 'Global');
+        cli
+          .command('raw <value>')
+          .alias('r')
+          .option('--flag', 'Flag')
+          .action((value: string, _options: unknown, command: Cli) => {
+            calls.push([value, command.optsWithGlobals()]);
+          });
+        return cli;
+      })
+      .setup({
+        argv: ['node', 'prog', 'r', 'hi', '--flag', '--global', 'g'],
+      });
+    expect(calls).toEqual([['hi', { global: 'g', flag: true }]]);
+    expect(parsed).toEqual({
+      name: 'raw',
+      args: ['hi'],
+      options: { global: 'g', flag: true },
+    });
   });
 
   it('merges root options into cheetor command Parsed options', async () => {
     const calls: unknown[] = [];
-    await withArgv(
-      ['node', 'prog', 'run', '--own', 'x', '--global', 'g'],
-      async () => {
-        const parsed = await new Cheetor({ name: 'prog' })
-          .config((cli) => {
-            cli.option('--global <value>', 'Global');
-            return cli;
-          })
-          .command('run', 'Run', (run) => {
-            run.option('--own <value>', 'Own').action((options) => {
-              calls.push(options);
-            });
-          })
-          .setup();
-        expect(calls).toEqual([{ own: 'x', global: 'g' }]);
-        expect(parsed).toEqual({
-          name: 'run',
-          args: [],
-          options: { own: 'x', global: 'g' },
+    const parsed = await new Cheetor({ name: 'prog' })
+      .config((cli) => {
+        cli.option('--global <value>', 'Global');
+        return cli;
+      })
+      .command('run', 'Run', (run) => {
+        run.option('--own <value>', 'Own').action((options) => {
+          calls.push(options);
         });
-      },
-    );
+      })
+      .setup({
+        argv: ['node', 'prog', 'run', '--own', 'x', '--global', 'g'],
+      });
+    expect(calls).toEqual([{ own: 'x', global: 'g' }]);
+    expect(parsed).toEqual({
+      name: 'run',
+      args: [],
+      options: { own: 'x', global: 'g' },
+    });
   });
 
   it('tracks config-added root action in Parsed', async () => {
@@ -428,33 +410,28 @@ describe('real Commander integration', () => {
 
   it('tracks nested config-added commands with async actions', async () => {
     const order: string[] = [];
-    await withArgv(
-      ['node', 'prog', 'raw', 'child', 'hi', '--flag'],
-      async () => {
-        const parsed = await new Cheetor({ name: 'prog' })
-          .config((cli) => {
-            cli
-              .command('raw')
-              .command('child <value>')
-              .option('--flag', 'Flag')
-              .action(async (value: string) => {
-                await new Promise((resolve) => {
-                  setTimeout(resolve, 10);
-                });
-                order.push(value);
-              });
-            return cli;
-          })
-          .setup();
-        order.push('setup');
-        expect(parsed).toEqual({
-          name: 'child',
-          args: ['hi'],
-          options: { flag: true },
-        });
-      },
-    );
+    const parsed = await new Cheetor({ name: 'prog' })
+      .config((cli) => {
+        cli
+          .command('raw')
+          .command('child <value>')
+          .option('--flag', 'Flag')
+          .action(async (value: string) => {
+            await new Promise((resolve) => {
+              setTimeout(resolve, 10);
+            });
+            order.push(value);
+          });
+        return cli;
+      })
+      .setup({ argv: ['node', 'prog', 'raw', 'child', 'hi', '--flag'] });
+    order.push('setup');
     expect(order).toEqual(['hi', 'setup']);
+    expect(parsed).toEqual({
+      name: 'child',
+      args: ['hi'],
+      options: { flag: true },
+    });
   });
 
   it('rejects config callbacks returning another Commander instance', () => {
@@ -523,11 +500,11 @@ describe('real Commander integration', () => {
     ];
 
     for (const [build, message] of cases) {
-      await withArgv(['node', 'prog'], async () => {
-        const cheetor = build(new Cheetor({ name: 'prog' }));
-        await expect(cheetor.setup()).rejects.toThrow(message);
-        expect(() => cheetor.command('retry')).not.toThrow();
-      });
+      const cheetor = build(new Cheetor({ name: 'prog' }));
+      await expect(cheetor.setup({ argv: ['node', 'prog'] })).rejects.toThrow(
+        message,
+      );
+      expect(() => cheetor.command('retry')).not.toThrow();
     }
   });
 });

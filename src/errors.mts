@@ -10,6 +10,19 @@ export function cheetorError(
   return new ErrorType(`cheetor: ${message}`, { cause });
 }
 
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value);
+}
+
+export function assertObject(
+  value: unknown,
+  message: string,
+): asserts value is Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw cheetorError(message);
+  }
+}
+
 export function assertString(
   value: unknown,
   label: string,
@@ -19,7 +32,10 @@ export function assertString(
   }
 }
 
-export function assertOptionalString(value: unknown, label: string): void {
+export function assertOptionalString(
+  value: unknown,
+  label: string,
+): asserts value is string | undefined {
   if (value !== undefined) {
     assertString(value, label);
   }

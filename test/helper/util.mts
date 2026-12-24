@@ -24,20 +24,24 @@ function toLines(text: string): string[] {
 }
 
 function toStderrLines(text: string): string[] {
-  const trimmed = maskVersion(text).trim();
+  const lines = toLines(text);
 
-  return trimmed ? trimmed.split(/\r\n|\n/) : [];
+  return lines[0] ? lines : [];
+}
+
+function toResult(code: number, stdout: string, stderr: string): RunResult {
+  return {
+    code,
+    stdout: toLines(stdout),
+    stderr: toStderrLines(stderr),
+  };
 }
 
 async function execute(...args: string[]): Promise<RunResult> {
   try {
     const { stdout, stderr } = await exec(process.execPath, args);
 
-    return {
-      code: 0,
-      stdout: toLines(stdout),
-      stderr: toStderrLines(stderr),
-    };
+    return toResult(0, stdout, stderr);
   } catch (error) {
     const failure = error as {
       code?: number;
@@ -46,11 +50,11 @@ async function execute(...args: string[]): Promise<RunResult> {
       stderr?: string;
     };
 
-    return {
-      code: typeof failure.code === 'number' ? failure.code : 1,
-      stdout: toLines(failure.stdout ?? ''),
-      stderr: toStderrLines(failure.stderr || failure.message),
-    };
+    return toResult(
+      typeof failure.code === 'number' ? failure.code : 1,
+      failure.stdout ?? '',
+      failure.stderr || failure.message,
+    );
   }
 }
 

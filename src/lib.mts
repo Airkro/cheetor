@@ -67,20 +67,24 @@ export function assertDirectoryRoot(root: string | URL): void {
   }
 }
 
+function load<T>(specifier: string): Promise<T> {
+  return import(/* webpackIgnore: true */ specifier);
+}
+
 export async function importFrom<T>(path: string, root = ''): Promise<T> {
-  return import(/* webpackIgnore: true */ resolve(path, root));
+  return load<T>(resolve(path, root));
 }
 
 export async function importFromSafe<T>(
   path: string,
   root: string,
 ): Promise<T | false> {
-  const io = resolve(path, root);
+  const specifier = resolve(path, root);
 
   try {
-    return await importFrom<T>(path, root);
+    return await load<T>(specifier);
   } catch (error) {
-    if (isMissingTargetError(error, io)) {
+    if (isMissingTargetError(error, specifier)) {
       return false;
     }
 

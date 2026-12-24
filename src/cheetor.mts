@@ -2,7 +2,6 @@ import { Command } from 'commander';
 
 import {
   CommandBuilder,
-  type CommandSink,
   type Module,
   type ModuleInput,
   type SubcommandBuilder,
@@ -10,10 +9,12 @@ import {
 } from './command-builder.mts';
 import {
   assertFunction,
+  assertObject,
   assertOptionalFunction,
   assertOptionalString,
   assertString,
   cheetorError,
+  isRecord,
 } from './errors.mts';
 import { assertDirectoryRoot, importFrom, importFromSafe } from './lib.mts';
 import {
@@ -22,7 +23,6 @@ import {
   isSameLocation,
   normalizeRepository,
   parseBin,
-  repositoryText,
 } from './metadata.mts';
 
 export type Cli = Command;
@@ -55,20 +55,12 @@ function toParsed(cmd: Command, executed?: Command): Parsed {
   };
 }
 
-function assertSetupOptions(
-  options: unknown,
-): asserts options is SetupOptions | undefined {
+function parseSetupOptions(options: unknown): readonly string[] | undefined {
   if (options === undefined) {
-    return;
+    return undefined;
   }
 
-  if (
-    options === null ||
-    typeof options !== 'object' ||
-    Array.isArray(options)
-  ) {
-    throw cheetorError('setup options must be an object');
-  }
+  assertObject(options, 'setup options must be an object');
 
   const unsupported = Object.keys(options).filter((key) => key !== 'argv');
 
@@ -78,22 +70,26 @@ function assertSetupOptions(
     );
   }
 
-  const { argv } = options as SetupOptions;
+  const { argv } = options;
 
-  if (argv !== undefined) {
-    if (
-      !Array.isArray(argv) ||
-      [...argv].some((arg) => typeof arg !== 'string')
-    ) {
-      throw cheetorError('setup argv must be an array of strings');
-    }
-
-    if (argv.length < 2) {
-      throw cheetorError(
-        'setup argv must contain at least two entries (node and script)',
-      );
-    }
+  if (argv === undefined) {
+    return undefined;
   }
+
+  if (
+    !Array.isArray(argv) ||
+    [...argv].some((arg) => typeof arg !== 'string')
+  ) {
+    throw cheetorError('setup argv must be an array of strings');
+  }
+
+  if (argv.length < 2) {
+    throw cheetorError(
+      'setup argv must contain at least two entries (node and script)',
+    );
+  }
+
+  return argv;
 }
 
 function isSameArgv(
@@ -107,7 +103,7 @@ function isSameArgv(
 }
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+  if (!isRecord(value)) {
     return false;
   }
 
@@ -116,22 +112,35 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return proto === Object.prototype || proto === null;
 }
 
-function toInlineCommandBuilder(
-  module: ModuleInput,
-  reservedFlags: ReadonlySet<string>,
-): CommandBuilder {
-  const node = toCommandBuilder(module, reservedFlags);
+type SetupAction<T> = (parsed: Parsed) => T;
 
-  if (!node) {
-    throw cheetorError('command module must define a string "command"');
+type SetupArgs<T> = {
+  action?: SetupAction<T>;
+  argv?: readonly string[];
+};
+
+function resolveSetupArgs<T>(
+  actionOrOptions: SetupAction<T> | SetupOptions | undefined,
+  options: SetupOptions | undefined,
+): SetupArgs<T> {
+  if (typeof actionOrOptions === 'function') {
+    return {
+      action: actionOrOptions,
+      argv: parseSetupOptions(options),
+    };
   }
 
-  return node;
-}
+  if (isRecord(actionOrOptions)) {
+    if (options !== undefined) {
+      throw cheetorError('setup options must be provided once');
+    }
 
-function hasCustomHelpOption(cmd: Command): boolean {
-  // Commander has no public getter; this compatibility check is covered by help tests.
-  return (cmd as Command & { _helpOption?: unknown })._helpOption !== undefined;
+    return { argv: parseSetupOptions(actionOrOptions) };
+  }
+
+  assertOptionalFunction(actionOrOptions, 'setup action');
+
+  return { argv: parseSetupOptions(options) };
 }
 
 function contextualError(
@@ -148,6 +157,28 @@ function contextualError(
   );
 }
 
+function toInlineCommandBuilder(
+  module: ModuleInput,
+  reservedFlags: ReadonlySet<string>,
+  context?: string,
+): CommandBuilder {
+  try {
+    const node = toCommandBuilder(module, reservedFlags);
+
+    if (!node) {
+      throw cheetorError('command module must define a string "command"');
+    }
+
+    return node;
+  } catch (error) {
+    if (context) {
+      throw contextualError(error, context);
+    }
+
+    throw error;
+  }
+}
+
 function toLoadedCommandBuilder(
   module: ModuleInput,
   path: string,
@@ -160,6 +191,69 @@ function toLoadedCommandBuilder(
   }
 }
 
+function repositoryUrlFrom(repository: Pkg['repository']): string {
+  if (repository === undefined) {
+    return '';
+  }
+
+  if (typeof repository === 'string') {
+    return repository;
+  }
+
+  assertObject(repository, 'package repository must be a string or an object');
+  assertOptionalString(repository.url, 'package repository url');
+
+  return repository.url ?? '';
+}
+
+function assertUniqueCommands(
+  cli: Cli,
+  nodes: readonly CommandBuilder[],
+): void {
+  const tokens = new Set<string>();
+  const aliases = new Map<string, string>();
+
+  for (const existing of cli.commands) {
+    const token = existing.name();
+
+    tokens.add(token);
+
+    for (const alias of existing.aliases()) {
+      aliases.set(alias, token);
+    }
+  }
+
+  for (const node of nodes) {
+    if (tokens.has(node.token)) {
+      throw cheetorError(`duplicate command "${node.token}"`);
+    }
+
+    const aliasOwner = aliases.get(node.token);
+
+    if (aliasOwner) {
+      throw cheetorError(
+        `command "${node.token}" conflicts with an alias of "${aliasOwner}"`,
+      );
+    }
+
+    for (const alias of node.aliasList()) {
+      if (tokens.has(alias)) {
+        throw cheetorError(
+          `command alias "${alias}" conflicts with command "${alias}"`,
+        );
+      }
+
+      if (aliases.has(alias)) {
+        throw cheetorError(`duplicate command alias "${alias}"`);
+      }
+
+      aliases.set(alias, node.token);
+    }
+
+    tokens.add(node.token);
+  }
+}
+
 export class Cheetor {
   private cli: Cli;
 
@@ -167,13 +261,7 @@ export class Cheetor {
     () => CommandBuilder | Promise<CommandBuilder | undefined> | undefined
   > = [];
 
-  private sink: CommandSink = {};
-
-  private parsed?: Promise<Parsed>;
-
-  private parsedArgv?: readonly string[];
-
-  private started = false;
+  private parsed?: { argv: readonly string[]; result: Promise<Parsed> };
 
   private building = false;
 
@@ -197,49 +285,30 @@ export class Cheetor {
     }
 
     const { bin, homepage, name = 'cheetor', version } = pkg;
-    const { repository } = pkg;
 
-    assertOptionalString(name, 'package name');
+    assertString(name, 'package name');
     assertOptionalString(version, 'package version');
     assertOptionalString(homepage, 'package homepage');
     assertBin(bin);
 
-    if (name !== undefined && !name.trim()) {
+    if (!name.trim()) {
       throw cheetorError('package name must not be empty');
     }
 
-    let repositoryUrl = '';
-
-    if (typeof repository === 'string') {
-      repositoryUrl = repository;
-    } else if (repository !== undefined) {
-      if (
-        repository === null ||
-        typeof repository !== 'object' ||
-        Array.isArray(repository)
-      ) {
-        throw cheetorError('package repository must be a string or an object');
-      }
-
-      assertOptionalString(repository.url, 'package repository url');
-      repositoryUrl = repository.url ?? '';
-    }
+    const repositoryUrl = repositoryUrlFrom(pkg.repository);
 
     this.rootValue = root;
 
-    const reservedFlags = new Set(['-h', '--help']);
-
-    if (version) {
-      reservedFlags.add('-v');
-      reservedFlags.add('--version');
-    }
-
-    this.reservedFlags = reservedFlags;
+    this.reservedFlags = new Set(
+      version ? ['-h', '--help', '-v', '--version'] : ['-h', '--help'],
+    );
     this.homepageValue = homepage;
     this.versionValue = version;
     this.repositoryValue = normalizeRepository(repositoryUrl);
 
     const cli = new Command(parseBin(bin, name) || name);
+
+    cli.helpOption('-h, --help', 'Display this message');
 
     if (version) {
       cli.version(version, '-v, --version', 'Display version number');
@@ -248,28 +317,19 @@ export class Cheetor {
     this.cli = cli;
   }
 
-  private decorateHelp(cli: Command): void {
-    const { homepage, repository, site = homepage, version } = this;
-    const repositoryLabel = repositoryText(repository);
-    const hasWebsite = Boolean(site && !isSameLocation(site, repositoryLabel));
+  private decorateHelp(): void {
+    const { cli, homepage, repository, site = homepage, version } = this;
+    const hasWebsite = Boolean(site && !isSameLocation(site, repository));
 
-    const footer: string[] = [];
-
-    if (hasWebsite) {
-      footer.push(`Website: ${site}`);
-    }
-
-    if (repositoryLabel) {
-      footer.push(`Repository: ${repositoryLabel}`);
-    }
-
-    const footerText = footer.length > 0 ? `\n${footer.join('\n\n')}` : '';
+    const footer = [
+      hasWebsite ? `Website: ${site}` : '',
+      repository ? `Repository: ${repository}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    const footerText = footer ? `\n${footer}` : '';
 
     const visit = (cmd: Command): void => {
-      if (!hasCustomHelpOption(cmd)) {
-        cmd.helpOption('-h, --help', 'Display this message');
-      }
-
       // `after` help text is per-command (not inherited), so add it to each one.
       if (footerText) {
         cmd.addHelpText('after', footerText);
@@ -290,79 +350,40 @@ export class Cheetor {
   }
 
   private async prepare(
-    cli: Cli,
     hasSetupAction: boolean,
     argv: readonly string[],
   ): Promise<Parsed> {
+    const { cli } = this;
     const nodes = await Promise.all(this.pending.map((load) => load()));
-    const seenTokens = new Map<string, { token: string }>();
-    const seenAliases = new Map<string, { token: string }>();
-
-    for (const existing of cli.commands) {
-      const token = existing.name();
-
-      seenTokens.set(token, { token });
-
-      for (const alias of existing.aliases()) {
-        seenAliases.set(alias, { token });
-      }
-    }
-
     const loaded = nodes.filter(
       (node): node is CommandBuilder => node !== undefined,
     );
 
-    for (const node of loaded) {
-      if (seenTokens.has(node.token)) {
-        throw cheetorError(`duplicate command "${node.token}"`);
-      }
-
-      const aliasOwner = seenAliases.get(node.token);
-
-      if (aliasOwner) {
-        throw cheetorError(
-          `command "${node.token}" conflicts with an alias of "${aliasOwner.token}"`,
-        );
-      }
-
-      for (const alias of node.aliasList()) {
-        if (seenTokens.has(alias)) {
-          throw cheetorError(
-            `command alias "${alias}" conflicts with command "${alias}"`,
-          );
-        }
-
-        if (seenAliases.has(alias)) {
-          throw cheetorError(`duplicate command alias "${alias}"`);
-        }
-
-        seenAliases.set(alias, node);
-      }
-
-      seenTokens.set(node.token, node);
-    }
+    assertUniqueCommands(cli, loaded);
 
     this.building = true;
 
     for (const node of loaded) {
-      node.build(cli, this.sink);
+      node.build(cli, hasSetupAction);
     }
 
-    this.sink.hasSetupAction = hasSetupAction;
-    this.decorateHelp(cli);
+    this.decorateHelp();
+
+    let executed: Command | undefined;
+
     cli.hook('preAction', (_command, actionCommand) => {
-      this.sink.command = actionCommand;
+      executed = actionCommand;
     });
 
     // `parseAsync` awaits action handlers that return a promise, so async
     // commands complete before the returned promise (and the process) ends.
     await cli.parseAsync(argv);
 
-    return toParsed(cli, this.sink.command);
+    return toParsed(cli, executed);
   }
 
   private ensureConfigurable(): void {
-    if (this.started) {
+    if (this.parsed) {
       throw cheetorError(
         'setup() has already been called; register commands and call config() before setup()',
       );
@@ -373,6 +394,49 @@ export class Cheetor {
     if (path.startsWith('.')) {
       assertDirectoryRoot(this.root);
     }
+  }
+
+  private queueLoadedCommand(path: string, isOptional: boolean): this {
+    this.ensureConfigurable();
+    assertString(path, 'command path');
+
+    if (!path.trim()) {
+      throw cheetorError('command path must not be empty');
+    }
+
+    this.assertLoaderRoot(path);
+
+    const root = String(this.root);
+
+    this.pending.push(async () => {
+      let module: Module | false;
+
+      try {
+        module = isOptional
+          ? await importFromSafe<Module>(path, root)
+          : await importFrom<Module>(path, root);
+      } catch (error) {
+        throw contextualError(
+          error,
+          `command module "${path}" failed to load`,
+          Error,
+        );
+      }
+
+      const node = module
+        ? toLoadedCommandBuilder(module, path, this.reservedFlags)
+        : undefined;
+
+      if (!node && !isOptional) {
+        throw cheetorError(
+          `command module "${path}" does not export a command`,
+        );
+      }
+
+      return node;
+    });
+
+    return this;
   }
 
   get homepage(): string | undefined {
@@ -401,13 +465,11 @@ export class Cheetor {
 
     const configured = func(this.cli);
 
-    if (!(configured instanceof Command)) {
-      throw cheetorError('config callback must return the Commander instance');
-    }
-
     if (configured !== this.cli) {
       throw cheetorError(
-        'config callback must return the same Commander instance',
+        configured instanceof Command
+          ? 'config callback must return the same Commander instance'
+          : 'config callback must return the Commander instance',
       );
     }
 
@@ -435,11 +497,9 @@ export class Cheetor {
     }
 
     if (typeof target === 'string') {
-      assertOptionalString(description, 'command description');
-      assertOptionalFunction(builder, 'command builder');
-
       const child = new CommandBuilder(target, description, this.reservedFlags);
 
+      assertOptionalFunction(builder, 'command builder');
       builder?.(child);
 
       this.pending.push(() => child);
@@ -447,13 +507,15 @@ export class Cheetor {
       return this;
     }
 
-    if (
-      target === null ||
-      typeof target !== 'object' ||
-      Array.isArray(target)
-    ) {
+    if (!isRecord(target)) {
       throw cheetorError(
         'command() expects a command name string or a module object',
+      );
+    }
+
+    if (description !== undefined || builder !== undefined) {
+      throw cheetorError(
+        'module form of command() does not accept description or builder arguments',
       );
     }
 
@@ -465,71 +527,11 @@ export class Cheetor {
   }
 
   commandFrom(path: string): this {
-    this.ensureConfigurable();
-    assertString(path, 'command path');
-
-    if (!path.trim()) {
-      throw cheetorError('command path must not be empty');
-    }
-
-    this.assertLoaderRoot(path);
-
-    this.pending.push(async () => {
-      let module: Module;
-
-      try {
-        module = await importFrom<Module>(path, String(this.root));
-      } catch (error) {
-        throw contextualError(
-          error,
-          `command module "${path}" failed to load`,
-          Error,
-        );
-      }
-
-      const node = toLoadedCommandBuilder(module, path, this.reservedFlags);
-
-      if (!node) {
-        throw cheetorError(
-          `command module "${path}" does not export a command`,
-        );
-      }
-
-      return node;
-    });
-
-    return this;
+    return this.queueLoadedCommand(path, false);
   }
 
   commandSafe(path: string): this {
-    this.ensureConfigurable();
-    assertString(path, 'command path');
-
-    if (!path.trim()) {
-      throw cheetorError('command path must not be empty');
-    }
-
-    this.assertLoaderRoot(path);
-
-    this.pending.push(async () => {
-      let module: Module | false;
-
-      try {
-        module = await importFromSafe<Module>(path, String(this.root));
-      } catch (error) {
-        throw contextualError(
-          error,
-          `command module "${path}" failed to load`,
-          Error,
-        );
-      }
-
-      return module
-        ? toLoadedCommandBuilder(module, path, this.reservedFlags)
-        : undefined;
-    });
-
-    return this;
+    return this.queueLoadedCommand(path, true);
   }
 
   commandSmart(
@@ -551,11 +553,11 @@ export class Cheetor {
         return undefined;
       }
 
-      try {
-        return toInlineCommandBuilder(module, this.reservedFlags);
-      } catch (error) {
-        throw contextualError(error, 'commandSmart() module is invalid');
-      }
+      return toInlineCommandBuilder(
+        module,
+        this.reservedFlags,
+        'commandSmart() module is invalid',
+      );
     });
 
     return this;
@@ -578,63 +580,39 @@ export class Cheetor {
     actionOrOptions?: ((parsed: Parsed) => T) | SetupOptions,
     options?: SetupOptions,
   ): Promise<Awaited<T> | Parsed> {
-    let action: ((parsed: Parsed) => T) | undefined;
-    let setupOptions: SetupOptions | undefined;
-
-    if (typeof actionOrOptions === 'function') {
-      action = actionOrOptions;
-      setupOptions = options;
-    } else if (
-      actionOrOptions !== null &&
-      typeof actionOrOptions === 'object' &&
-      !Array.isArray(actionOrOptions)
-    ) {
-      if (options !== undefined) {
-        throw cheetorError('setup options must be provided once');
-      }
-
-      setupOptions = actionOrOptions as SetupOptions;
-    } else {
-      assertOptionalFunction(actionOrOptions, 'setup action');
-      setupOptions = options;
-    }
-
-    assertSetupOptions(setupOptions);
-
-    const nextArgv = setupOptions?.argv;
+    const { action, argv: nextArgv } = resolveSetupArgs<T>(
+      actionOrOptions,
+      options,
+    );
 
     if (
       nextArgv !== undefined &&
-      this.parsedArgv !== undefined &&
-      !isSameArgv(nextArgv, this.parsedArgv)
+      this.parsed !== undefined &&
+      !isSameArgv(nextArgv, this.parsed.argv)
     ) {
       throw cheetorError(
         'setup() has already been called; argv cannot be changed after the first setup() call',
       );
     }
 
-    this.started = true;
+    let state = this.parsed;
 
-    let { parsed } = this;
-
-    if (!parsed) {
+    if (!state) {
       const argv = [...(nextArgv ?? process.argv)];
-      this.parsedArgv = argv;
-      parsed = this.prepare(this.cli, typeof action === 'function', argv);
-      this.parsed = parsed;
-      parsed.catch(() => {
+      const result = this.prepare(action !== undefined, argv);
+      state = { argv, result };
+      this.parsed = state;
+      result.catch(() => {
         if (this.building) {
           return;
         }
 
-        this.started = false;
-        this.parsedArgv = undefined;
         this.parsed = undefined;
       });
     }
 
-    return parsed.then((value): Awaited<T> | Parsed =>
-      typeof action === 'function' ? (action(value) as Awaited<T>) : value,
+    return state.result.then((value): Awaited<T> | Parsed =>
+      action ? (action(value) as Awaited<T>) : value,
     );
   }
 

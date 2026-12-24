@@ -186,6 +186,46 @@ function optionFlags(cmd: FakeCommand): string[] {
   return cmd.options.map((option) => option.flags);
 }
 
+function expectBuilderError(
+  invoke: (node: SubcommandBuilder) => unknown,
+  message: string,
+): void {
+  const { c } = makeCheetor({ name: 'test' });
+
+  expect(() =>
+    c.command('wrap', 'w', (node) => {
+      invoke(node);
+    }),
+  ).toThrow(message);
+}
+
+function expectModuleError(moduleValue: unknown, message: string): void {
+  const { c } = makeCheetor({ name: 'test' });
+
+  expect(() => c.command(moduleValue as never)).toThrow(message);
+}
+
+function expectTypeError(run: () => unknown, message: string | RegExp): void {
+  let error: unknown;
+
+  try {
+    run();
+  } catch (error_) {
+    error = error_;
+  }
+
+  expect(error).toBeInstanceOf(TypeError);
+
+  const actual = (error as Error).message;
+
+  if (typeof message === 'string') {
+    expect(actual).toBe(`cheetor: ${message}`);
+    return;
+  }
+
+  expect(actual).toMatch(message);
+}
+
 describe('lib', () => {
   it('importFrom with relative path', async () => {
     const mod = await importFrom<{ command: string; describe: string }>(
@@ -426,16 +466,17 @@ describe('Cheetor constructor', () => {
   });
 
   it('rejects a package.json path string', () => {
-    expect(() => new Cheetor('../package.json' as never)).toThrow(
-      'parsed package.json object',
+    expectTypeError(
+      () => new Cheetor('../package.json' as never),
+      'Cheetor constructor expects a parsed package.json object, not a path',
     );
   });
 
   it('rejects non-plain package objects', () => {
     for (const invalid of [null, 123, [], new Date(), () => {}]) {
-      expect(() => new Cheetor(invalid as never)).toThrow(TypeError);
-      expect(() => new Cheetor(invalid as never)).toThrow(
-        'cheetor: Cheetor constructor expects a parsed package.json object, not a path',
+      expectTypeError(
+        () => new Cheetor(invalid as never),
+        'Cheetor constructor expects a parsed package.json object, not a path',
       );
     }
 
@@ -483,8 +524,7 @@ describe('Cheetor constructor', () => {
     ];
 
     for (const [pkg, message] of cases) {
-      expect(() => new Cheetor(pkg as never)).toThrow(TypeError);
-      expect(() => new Cheetor(pkg as never)).toThrow(`cheetor: ${message}`);
+      expectTypeError(() => new Cheetor(pkg as never), message);
     }
   });
 });
@@ -655,33 +695,31 @@ describe('Cheetor methods', () => {
   });
 
   it('command rejects yargs-style module fields', () => {
-    const { c } = makeCheetor({ name: 'test' });
-    expect(() =>
-      c.command({
+    expectModuleError(
+      {
         command: 'legacy',
         builder: () => {},
         handler: () => {},
-      } as never),
-    ).toThrow(
+      },
       'yargs-style module fields "builder"/"handler" are not supported',
     );
   });
 
   it('command rejects a non-string module command', () => {
-    const { c } = makeCheetor({ name: 'test' });
-    expect(() => c.command({ command: ['a', 'b'] } as never)).toThrow(
+    expectModuleError(
+      { command: ['a', 'b'] },
       'module "command" must be a string',
     );
   });
 
   it('command rejects unsupported option config keys', () => {
-    const { c } = makeCheetor({ name: 'test' });
-    expect(() =>
-      c.command({
+    expectModuleError(
+      {
         command: 'build',
         options: [['-f, --force', 'Force', { alias: 'f' }]],
-      } as never),
-    ).toThrow('unsupported option config key(s): alias');
+      },
+      'unsupported option config key(s): alias',
+    );
   });
 
   it('command rejects invalid module fields', () => {
@@ -725,8 +763,7 @@ describe('Cheetor methods', () => {
       ],
     ];
     for (const [moduleValue, message] of cases) {
-      const { c } = makeCheetor({ name: 'test' });
-      expect(() => c.command(moduleValue as never)).toThrow(message);
+      expectModuleError(moduleValue, message);
     }
   });
 
@@ -792,12 +829,7 @@ describe('Cheetor methods', () => {
       ],
     ];
     for (const [invoke, message] of cases) {
-      const { c } = makeCheetor({ name: 'test' });
-      expect(() =>
-        c.command('wrap', 'w', (node) => {
-          invoke(node);
-        }),
-      ).toThrow(message);
+      expectBuilderError(invoke, message);
     }
   });
 
@@ -806,12 +838,13 @@ describe('Cheetor methods', () => {
     expect(() =>
       c.command('run', 'Run', (node) => node.option('-h, --help', 'Help')),
     ).toThrow('option flag "-h" is reserved');
-    expect(() =>
-      c.command({
+    expectModuleError(
+      {
         command: 'mod',
         options: [['-h', 'Help']],
-      }),
-    ).toThrow('option flag "-h" is reserved');
+      },
+      'option flag "-h" is reserved',
+    );
 
     const { c: versioned } = makeCheetor({
       name: 'test',
@@ -855,6 +888,10 @@ describe('Cheetor methods', () => {
       ],
       [(node) => node.option('-ab', 'Bad'), 'malformed option flag "-ab"'],
       [
+        (node) => node.option('--foo=<bar>', 'Bad'),
+        'malformed option flag "--foo=<bar>"',
+      ],
+      [
         (node) => node.option('-a, -b', 'Bad'),
         'option name must define at most two flags, including at most one short flag',
       ],
@@ -897,12 +934,7 @@ describe('Cheetor methods', () => {
     ];
 
     for (const [invoke, message] of cases) {
-      const { c } = makeCheetor({ name: 'test' });
-      expect(() =>
-        c.command('wrap', 'w', (node) => {
-          invoke(node);
-        }),
-      ).toThrow(message);
+      expectBuilderError(invoke, message);
     }
   });
 
@@ -957,12 +989,7 @@ describe('Cheetor methods', () => {
     ];
 
     for (const [invoke, message] of cases) {
-      const { c } = makeCheetor({ name: 'test' });
-      expect(() =>
-        c.command('wrap', 'w', (parent) => {
-          invoke(parent);
-        }),
-      ).toThrow(message);
+      expectBuilderError(invoke, message);
     }
   });
 
@@ -1020,15 +1047,17 @@ describe('Cheetor methods', () => {
 
   it('rejects an invalid setup action before starting', async () => {
     const { c } = makeCheetor({ name: 'test' });
-    expect(() => c.setup(123 as never)).toThrow(TypeError);
-    expect(() => c.setup(123 as never)).toThrow(
-      'cheetor: setup action must be a function',
+    expectTypeError(
+      () => c.setup(123 as never),
+      'setup action must be a function',
     );
-    expect(() => c.setup(null as never)).toThrow(
-      'cheetor: setup action must be a function',
+    expectTypeError(
+      () => c.setup(null as never),
+      'setup action must be a function',
     );
-    expect(() => c.setup([] as never)).toThrow(
-      'cheetor: setup action must be a function',
+    expectTypeError(
+      () => c.setup([] as never),
+      'setup action must be a function',
     );
     await expect(c.setup()).resolves.toEqual({
       name: 'test',
@@ -1091,8 +1120,7 @@ describe('Cheetor methods', () => {
     ];
 
     for (const [run, message] of cases) {
-      expect(run).toThrow(TypeError);
-      expect(run).toThrow(`cheetor: ${message}`);
+      expectTypeError(run, message);
     }
 
     await expect(c.setup({ argv: ['node', 'test'] })).resolves.toEqual({
@@ -1111,9 +1139,9 @@ describe('Cheetor methods', () => {
 
   it('rejects a config callback without a Commander return value', () => {
     const { c } = makeCheetor({ name: 'test' });
-    expect(() => c.config(() => undefined as never)).toThrow(TypeError);
-    expect(() => c.config(() => undefined as never)).toThrow(
-      'cheetor: config callback must return the Commander instance',
+    expectTypeError(
+      () => c.config(() => undefined as never),
+      'config callback must return the Commander instance',
     );
   });
 
@@ -1156,14 +1184,28 @@ describe('Cheetor methods', () => {
 
   it('command rejects yargs-style extra arguments', () => {
     const { c } = makeCheetor({ name: 'test' });
+    const call = (...args: unknown[]) => Reflect.apply(c.command, c, args);
+
     expect(() =>
-      (c.command as (...args: unknown[]) => unknown)(
+      call(
         'serve',
         'Serve',
         () => {},
         () => {},
       ),
     ).toThrow('yargs-style command(name, description, builder, handler)');
+  });
+
+  it('command rejects description or builder arguments with a module', () => {
+    const { c } = makeCheetor({ name: 'test' });
+    const call = (...args: unknown[]) => Reflect.apply(c.command, c, args);
+
+    expect(() => call({ command: 'run' }, 'Run')).toThrow(
+      'module form of command() does not accept description or builder arguments',
+    );
+    expect(() => call({ command: 'run' }, undefined, () => {})).toThrow(
+      'module form of command() does not accept description or builder arguments',
+    );
   });
 
   it('middleware throws migration guidance', () => {
@@ -1193,8 +1235,7 @@ describe('Cheetor methods', () => {
     ];
 
     for (const run of runs) {
-      expect(run).toThrow(TypeError);
-      expect(run).toThrow(/^cheetor: /);
+      expectTypeError(run, /^cheetor: /);
     }
   });
 
@@ -1206,15 +1247,14 @@ describe('Cheetor methods', () => {
       () => c.commandFrom('./command.mjs'),
       () => c.commandSafe('./command.mjs'),
     ]) {
-      expect(run).toThrow(TypeError);
-      expect(run).toThrow(expected);
+      expectTypeError(run, expected);
     }
 
     const invalidRoot = new Cheetor({ name: 'test' }, 'not a directory');
-    expect(() => invalidRoot.commandFrom('./command.mjs')).toThrow(expected);
+    expectTypeError(() => invalidRoot.commandFrom('./command.mjs'), expected);
 
     const remoteRoot = new Cheetor({ name: 'test' }, 'https://example.com/');
-    expect(() => remoteRoot.commandFrom('./command.mjs')).toThrow(expected);
+    expectTypeError(() => remoteRoot.commandFrom('./command.mjs'), expected);
   });
 
   it('rejects registration and config changes after setup', async () => {

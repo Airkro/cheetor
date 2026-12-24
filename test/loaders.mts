@@ -66,6 +66,25 @@ async function silenceLog<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+async function setupError(
+  build: (cheetor: Cheetor) => Cheetor,
+  root: string | URL = FIXTURE,
+): Promise<Error & { cause?: unknown }> {
+  return withArgv(['node', 'prog'], async () => {
+    let error: unknown;
+
+    try {
+      await build(new Cheetor({ name: 'prog' }, root)).setup();
+    } catch (error_) {
+      error = error_;
+    }
+
+    expect(error).toBeInstanceOf(Error);
+
+    return error as Error & { cause?: unknown };
+  });
+}
+
 describe('command loaders with real Commander', () => {
   it('commandFrom registers a module command', async () => {
     await silenceLog(async () => {
@@ -122,62 +141,50 @@ describe('command loaders with real Commander', () => {
   });
 
   it('commandFrom rejects a module without a command', async () => {
-    await withArgv(['node', 'prog'], async () => {
-      await expect(
-        new Cheetor({ name: 'prog' }, FIXTURE)
-          .commandFrom('./nocommand.mjs')
-          .setup(),
-      ).rejects.toThrow(
-        'cheetor: command module "./nocommand.mjs" does not export a command',
-      );
-    });
+    const error = await setupError((cheetor) =>
+      cheetor.commandFrom('./nocommand.mjs'),
+    );
+    expect(error.message).toBe(
+      'cheetor: command module "./nocommand.mjs" does not export a command',
+    );
   });
 
   it('commandFrom rejects a default export without a command', async () => {
-    await withArgv(['node', 'prog'], async () => {
-      await expect(
-        new Cheetor({ name: 'prog' }, FIXTURE)
-          .commandFrom('./default-undefined.mjs')
-          .setup(),
-      ).rejects.toThrow(
-        'cheetor: command module "./default-undefined.mjs" does not export a command',
-      );
-    });
+    const error = await setupError((cheetor) =>
+      cheetor.commandFrom('./default-undefined.mjs'),
+    );
+    expect(error.message).toBe(
+      'cheetor: command module "./default-undefined.mjs" does not export a command',
+    );
   });
 
   it('reports invalid command module exports with the module path', async () => {
-    await withArgv(['node', 'prog'], async () => {
-      const error = (await new Cheetor({ name: 'prog' }, FIXTURE)
-        .commandFrom('./invalid-default.mjs')
-        .setup()
-        .catch((error_: unknown) => error_)) as Error & { cause?: unknown };
-      expect(error).toBeInstanceOf(TypeError);
-      expect(error.message).toBe(
-        'cheetor: command module "./invalid-default.mjs" is invalid: command() expects a command name string or a module object',
-      );
-      expect(error.cause).toBeInstanceOf(TypeError);
-      await expect(
-        new Cheetor({ name: 'prog' }, FIXTURE)
-          .commandSafe('./invalid-default.mjs')
-          .setup(),
-      ).rejects.toThrow(
-        'cheetor: command module "./invalid-default.mjs" is invalid: command() expects a command name string or a module object',
-      );
-    });
+    const error = await setupError((cheetor) =>
+      cheetor.commandFrom('./invalid-default.mjs'),
+    );
+    expect(error).toBeInstanceOf(TypeError);
+    expect(error.message).toBe(
+      'cheetor: command module "./invalid-default.mjs" is invalid: command() expects a command name string or a module object',
+    );
+    expect(error.cause).toBeInstanceOf(TypeError);
+
+    const safeError = await setupError((cheetor) =>
+      cheetor.commandSafe('./invalid-default.mjs'),
+    );
+    expect(safeError.message).toBe(
+      'cheetor: command module "./invalid-default.mjs" is invalid: command() expects a command name string or a module object',
+    );
   });
 
   it('preserves non-Error module failures as error causes', async () => {
-    await withArgv(['node', 'prog'], async () => {
-      const error = (await new Cheetor({ name: 'prog' }, FIXTURE)
-        .commandFrom('./throwing-default.mjs')
-        .setup()
-        .catch((error_: unknown) => error_)) as Error & { cause?: unknown };
-      expect(error).toBeInstanceOf(TypeError);
-      expect(error.message).toBe(
-        'cheetor: command module "./throwing-default.mjs" is invalid: module getter failed',
-      );
-      expect(error.cause).toBe('module getter failed');
-    });
+    const error = await setupError((cheetor) =>
+      cheetor.commandFrom('./throwing-default.mjs'),
+    );
+    expect(error).toBeInstanceOf(TypeError);
+    expect(error.message).toBe(
+      'cheetor: command module "./throwing-default.mjs" is invalid: module getter failed',
+    );
+    expect(error.cause).toBe('module getter failed');
   });
 
   it('commandFrom accepts an absolute local path', async () => {
@@ -233,19 +240,16 @@ describe('command loaders with real Commander', () => {
 
   it('wraps command module load failures with context and cause', async () => {
     for (const method of ['commandFrom', 'commandSafe'] as const) {
-      await withArgv(['node', 'prog'], async () => {
-        const error = (await new Cheetor({ name: 'prog' }, FIXTURE)
-          [method]('./throws.mjs')
-          .setup()
-          .catch((error_: unknown) => error_)) as Error & { cause?: unknown };
-        expect(error).not.toBeInstanceOf(TypeError);
-        expect(error).toBeInstanceOf(Error);
-        expect(error.message).toBe(
-          'cheetor: command module "./throws.mjs" failed to load: boom',
-        );
-        expect(error.cause).toBeInstanceOf(Error);
-        expect((error.cause as Error).message).toBe('boom');
-      });
+      const error = await setupError((cheetor) =>
+        cheetor[method]('./throws.mjs'),
+      );
+      expect(error).not.toBeInstanceOf(TypeError);
+      expect(error).toBeInstanceOf(Error);
+      expect(error.message).toBe(
+        'cheetor: command module "./throws.mjs" failed to load: boom',
+      );
+      expect(error.cause).toBeInstanceOf(Error);
+      expect((error.cause as Error).message).toBe('boom');
     }
   });
 
@@ -299,31 +303,27 @@ describe('command loaders with real Commander', () => {
   });
 
   it('commandSmart rejects a module without command field', async () => {
-    await withArgv(['node', 'prog'], async () => {
-      await expect(
-        new Cheetor({ name: 'prog' }, FIXTURE)
-          .commandSmart(() => ({ describe: 'no command here' }) as never)
-          .setup(),
-      ).rejects.toThrow('command module must define a string "command"');
-    });
+    const error = await setupError((cheetor) =>
+      cheetor.commandSmart(() => ({ describe: 'no command here' }) as never),
+    );
+    expect(error.message).toBe(
+      'cheetor: commandSmart() module is invalid: command module must define a string "command"',
+    );
   });
 
   it('wraps commandSmart factory failures with context and cause', async () => {
-    await withArgv(['node', 'prog'], async () => {
-      const error = (await new Cheetor({ name: 'prog' }, FIXTURE)
-        .commandSmart(() => {
-          throw new Error('factory boom');
-        })
-        .setup()
-        .catch((error_: unknown) => error_)) as Error & { cause?: unknown };
-      expect(error).not.toBeInstanceOf(TypeError);
-      expect(error).toBeInstanceOf(Error);
-      expect(error.message).toBe(
-        'cheetor: commandSmart() factory failed: factory boom',
-      );
-      expect(error.cause).toBeInstanceOf(Error);
-      expect((error.cause as Error).message).toBe('factory boom');
-    });
+    const error = await setupError((cheetor) =>
+      cheetor.commandSmart(() => {
+        throw new Error('factory boom');
+      }),
+    );
+    expect(error).not.toBeInstanceOf(TypeError);
+    expect(error).toBeInstanceOf(Error);
+    expect(error.message).toBe(
+      'cheetor: commandSmart() factory failed: factory boom',
+    );
+    expect(error.cause).toBeInstanceOf(Error);
+    expect((error.cause as Error).message).toBe('factory boom');
   });
 
   it('commandSmart keeps cli when func returns nothing', async () => {
@@ -353,14 +353,12 @@ describe('command loaders with real Commander', () => {
   });
 
   it('allows bare loader paths without a directory root', async () => {
-    await withArgv(['node', 'prog'], async () => {
-      await expect(
-        new Cheetor({ name: 'prog' }, import.meta.url)
-          .commandFrom('node:path')
-          .setup(),
-      ).rejects.toThrow(
-        'cheetor: command module "node:path" does not export a command',
-      );
-    });
+    const error = await setupError(
+      (cheetor) => cheetor.commandFrom('node:path'),
+      import.meta.url,
+    );
+    expect(error.message).toBe(
+      'cheetor: command module "node:path" does not export a command',
+    );
   });
 });

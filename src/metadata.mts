@@ -1,6 +1,18 @@
-import { cheetorError } from './errors.mts';
+import { assertObject, cheetorError } from './errors.mts';
 
 export type Bin = string | Record<string, string> | undefined;
+
+function assertTrimmedString(value: string, label: string): void {
+  const trimmed = value.trim();
+
+  if (!trimmed) {
+    throw cheetorError(`${label} must not be empty`);
+  }
+
+  if (value !== trimmed) {
+    throw cheetorError(`${label} must not have leading or trailing whitespace`);
+  }
+}
 
 export function assertBin(bin: unknown): asserts bin is Bin {
   if (bin === undefined) {
@@ -8,22 +20,12 @@ export function assertBin(bin: unknown): asserts bin is Bin {
   }
 
   if (typeof bin === 'string') {
-    if (!bin.trim()) {
-      throw cheetorError('package bin must not be empty');
-    }
-
-    if (bin !== bin.trim()) {
-      throw cheetorError(
-        'package bin must not have leading or trailing whitespace',
-      );
-    }
+    assertTrimmedString(bin, 'package bin');
 
     return;
   }
 
-  if (bin === null || typeof bin !== 'object' || Array.isArray(bin)) {
-    throw cheetorError('package bin must be a string or an object');
-  }
+  assertObject(bin, 'package bin must be a string or an object');
 
   const entries = Object.entries(bin);
 
@@ -44,15 +46,7 @@ export function assertBin(bin: unknown): asserts bin is Bin {
       throw cheetorError('package bin values must be strings');
     }
 
-    if (!value.trim()) {
-      throw cheetorError('package bin values must not be empty');
-    }
-
-    if (value !== value.trim()) {
-      throw cheetorError(
-        'package bin values must not have leading or trailing whitespace',
-      );
-    }
+    assertTrimmedString(value, 'package bin values');
   }
 }
 
@@ -63,15 +57,7 @@ export function parseBin(bin: Bin, name: string): string | false {
 
   const bins = Object.keys(bin);
 
-  if (bins.length !== 1) {
-    return false;
-  }
-
-  return bins[0] as string;
-}
-
-export function repositoryText(repository: string): string {
-  return repository.replace(/^git\+/, '').replace(/\.git$/, '');
+  return bins.length === 1 ? (bins[0] as string) : false;
 }
 
 export function normalizeRepository(repository: string): string {
@@ -83,7 +69,7 @@ export function normalizeRepository(repository: string): string {
   return match ? `https://github.com/${match[1]}` : '';
 }
 
-export function normalizeLocation(value: string): string {
+function normalizeLocation(value: string): string {
   try {
     return new URL(value).href.replace(/\/+$/, '');
   } catch {

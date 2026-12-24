@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
+import type { Cli } from '../src/index.mts';
 import { Cheetor } from '../src/index.mts';
 
 import { withArgv } from './helper/argv.mts';
 
-async function captureHelp(
+async function runHelp(
   cheetor: Cheetor,
-  args: string[] = [],
-): Promise<string> {
+  args: string[],
+  configure?: (cli: Cli) => void,
+): Promise<{ output: string; error?: unknown }> {
   let output = '';
+  let error: unknown;
+
   await withArgv(['node', 'test', ...args], async () => {
     await cheetor
       .config((cli) => {
@@ -21,19 +25,41 @@ async function captureHelp(
             output += text;
           },
         });
+        configure?.(cli);
         return cli;
       })
       .setup()
-      .catch((error: unknown) => {
-        const { code } = error as { code?: string };
-
-        if (code !== 'commander.helpDisplayed') {
-          throw error;
-        }
+      .catch((error_: unknown) => {
+        error = error_;
       });
   });
 
+  return { output, error };
+}
+
+async function captureHelp(
+  cheetor: Cheetor,
+  args: string[] = [],
+  configure?: (cli: Cli) => void,
+): Promise<string> {
+  const { output, error } = await runHelp(cheetor, args, configure);
+
+  if (error !== undefined) {
+    const { code } = error as { code?: string };
+
+    if (code !== 'commander.helpDisplayed') {
+      throw error;
+    }
+  }
+
   return output;
+}
+
+async function captureConfigHelp(
+  args: string[],
+  configure: (cli: Cli) => void,
+): Promise<string> {
+  return captureHelp(new Cheetor({ name: 'test' }), args, configure);
 }
 
 function buildWithSubcommand(): Cheetor {
@@ -139,60 +165,37 @@ describe('help rendering', () => {
   });
 
   it('preserves disabled help configured through config()', async () => {
-    let output = '';
-    await withArgv(['node', 'test', '-h'], async () => {
-      await expect(
-        new Cheetor({ name: 'test' })
-          .config((cli) => {
-            cli.exitOverride();
-            cli.helpOption(false);
-            cli.configureOutput({
-              writeOut: (text) => {
-                output += text;
-              },
-              writeErr: (text) => {
-                output += text;
-              },
-            });
-            return cli;
-          })
-          .setup(),
-      ).rejects.toMatchObject({ code: 'commander.unknownOption' });
-    });
+    const { output, error } = await runHelp(
+      new Cheetor({ name: 'test' }),
+      ['-h'],
+      (cli) => cli.helpOption(false),
+    );
 
+    expect(error).toMatchObject({ code: 'commander.unknownOption' });
     expect(output).not.toMatch(/-h, --help/);
   });
 
   it('preserves a custom help option on config-added commands', async () => {
-    let output = '';
-    await withArgv(['node', 'test', 'raw', '-H'], async () => {
-      await new Cheetor({ name: 'test' })
-        .config((cli) => {
-          cli.exitOverride();
-          cli.configureOutput({
-            writeOut: (text) => {
-              output += text;
-            },
-            writeErr: (text) => {
-              output += text;
-            },
-          });
-          cli
-            .command('raw')
-            .description('Raw command')
-            .helpOption('-H, --help', 'Raw help')
-            .action(() => {});
-          return cli;
-        })
-        .setup()
-        .catch((error: { code?: string }) => {
-          if (error.code !== 'commander.helpDisplayed') {
-            throw error;
-          }
-        });
+    const output = await captureConfigHelp(['raw', '-H'], (cli) => {
+      cli
+        .command('raw')
+        .description('Raw command')
+        .helpOption('-H, --help', 'Raw help')
+        .action(() => {});
     });
 
     expect(output).toMatch(/-H, --help\s+Raw help/);
     expect(output).not.toMatch(/-h, --help/);
+  });
+
+  it('applies the help option label to config-added commands', async () => {
+    const output = await captureConfigHelp(['raw', '-h'], (cli) => {
+      cli
+        .command('raw')
+        .description('Raw command')
+        .action(() => {});
+    });
+
+    expect(output).toMatch(/-h, --help\s+Display this message/);
   });
 });

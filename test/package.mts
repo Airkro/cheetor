@@ -18,6 +18,11 @@ import { describe, expect, it } from 'vitest';
 const execAsync = promisify(exec);
 const execFileAsync = promisify(execFile);
 const root = fileURLToPath(new URL('../', import.meta.url));
+const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
+
+async function runTsc(cwd: string, ...args: string[]): Promise<void> {
+  await execFileAsync(process.execPath, [tsc, ...args], { cwd });
+}
 
 const pkgData = JSON.parse(
   await readFile(new URL('../package.json', import.meta.url), 'utf8'),
@@ -96,14 +101,7 @@ describe('package entry points', () => {
     const work = await mkdtemp(join(tmpdir(), 'cheetor-pack-'));
 
     try {
-      const tsc = join(root, 'node_modules', 'typescript', 'bin', 'tsc');
-      await execFileAsync(
-        process.execPath,
-        [tsc, '-p', 'tsconfig.build.json'],
-        {
-          cwd: root,
-        },
-      );
+      await runTsc(root, '-p', 'tsconfig.build.json');
 
       const { stdout } = await execAsync(
         `npm pack --ignore-scripts --json --pack-destination "${work}"`,
@@ -185,9 +183,7 @@ describe('package entry points', () => {
           include: ['smoke.ts'],
         }),
       );
-      await execFileAsync(process.execPath, [tsc, '-p', tsconfigPath], {
-        cwd: packageDir,
-      });
+      await runTsc(packageDir, '-p', tsconfigPath);
     } finally {
       await rm(work, { recursive: true, force: true });
     }

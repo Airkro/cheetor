@@ -115,7 +115,7 @@ A leaf command without an action prints its own help instead of exiting silently
 Every node inside a builder callback exposes:
 
 - `command(name, description?, builder?)` — add a child. `name` may carry positionals, e.g. `rollout <name>` or `rm [file]`. Duplicate sibling names throw.
-- `option(name, description, config?)` — add an option, declared on this node only. `name` must start with `-` and define at most two flags, including at most one short flag, separated by comma, pipe, or space (e.g. `-f, --fast`, `--level <level>`). Descendants reach an ancestor's option through Commander's option
+- `option(name, description, config?)` — add an option, declared on this node only. `name` must start with `-` and define at most two flags, including at most one short flag, separated by comma, pipe, or space; value placeholders are separate tokens (e.g. `-f, --fast`, `--level <level>`). Descendants reach an ancestor's option through Commander's option
   inheritance (`optsWithGlobals()`): an explicitly passed value applies where it
   is read, while a flag that is not set resolves to the shallowest ancestor that
   declares a default.
@@ -157,8 +157,8 @@ directory URL** for relative paths. Use `new URL('./', import.meta.url)` — not
 Absolute local paths are accepted as well. Invalid roots fail fast with
 `cheetor: root must be a directory URL, e.g. new URL("./", import.meta.url)`.
 
-Inline `command(module)` accepts module objects only; arrays, functions, and
-modules without a string `command` fail fast. Loaded modules may use named
+Inline `command(module)` accepts module objects only; arrays, functions, modules without a string
+`command`, and extra description/builder arguments fail fast. Loaded modules may use named
 exports or a default-exported module object; imported namespaces may also
 carry Node's runtime `default` export alongside named command fields.
 `commandFrom()` throws when the module exports no command, while `commandSafe()`
@@ -220,7 +220,9 @@ If you pass an action, it runs on every `setup()` call with that cached `parsed`
 Whether a leaf command without an action prints its help is decided by the first `setup()` call
 (an action callback silences it). Commands, `config()`, and `website()` must be registered before
 `setup()`; calling them afterwards throws. `config()` runs its callback immediately and requires it
-to return the same Commander instance; a configured help option is preserved. `config()` is an
+to return the same Commander instance; a configured help option is preserved. Commands added
+directly through Commander inherit the root help option label unless configured in the callback.
+`config()` is an
 escape hatch for Commander-specific setup: commands added directly through Commander participate in
 top-level name/alias conflict checks and `Parsed` tracking (through Commander's `preAction` hook),
 but their options and actions are not validated by cheetor; prefer `command()`/`command*()` for full
