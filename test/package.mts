@@ -9,7 +9,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
@@ -104,21 +104,23 @@ describe('package entry points', () => {
       await runTsc(root, '-p', 'tsconfig.build.json');
 
       const { stdout } = await execAsync(
-        `npm pack --ignore-scripts --json --pack-destination "${work}"`,
+        `pnpm --config.ignore-scripts=true pack --json --pack-destination "${work}"`,
         { cwd: root },
       );
-      const packed = JSON.parse(stdout) as Array<{
+      const packed = JSON.parse(stdout) as {
         filename: string;
         files: Array<{ path: string }>;
-      }>;
-      const filename = packed[0]?.filename;
+      };
+      const { filename: packedFilename } = packed;
 
-      if (!filename) {
-        throw new Error('npm pack returned no filename');
+      if (!packedFilename) {
+        throw new Error('pnpm pack returned no filename');
       }
 
+      const filename = basename(packedFilename);
+
       expect(
-        packed[0]?.files
+        packed.files
           .map((file) => file.path)
           .toSorted((a, b) => a.localeCompare(b)),
       ).toEqual([
